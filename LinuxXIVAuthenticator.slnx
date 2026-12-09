@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="LinuxXIVAuthenticator.Cli/LinuxXIVAuthenticator.Cli.csproj" />
+  <Project Path="LinuxXIVAuthenticator.Core/LinuxXIVAuthenticator.Core.csproj" />
+  <Project Path="LinuxXIVAuthenticator/LinuxXIVAuthenticator.csproj" />
+</Solution>
