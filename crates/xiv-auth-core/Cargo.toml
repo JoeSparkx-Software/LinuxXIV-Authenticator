@@ -6,3 +6,5 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+totp-rs = { version = "6", features = ["zeroize"] }
+zeroize = "1"
