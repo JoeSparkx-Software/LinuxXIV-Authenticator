@@ -8,3 +8,9 @@ pub mod tpm;
 
 #[cfg(feature = "tss-esapi")]
 pub mod tpm_protector;
+
+pub mod otp_import;
+
+pub mod google_import;
+
+pub mod qr_import;

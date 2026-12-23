@@ -6,3 +6,11 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "x11", "wayland", "tokio"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+tokio = { version = "1", features = ["rt"] }
+xiv-auth-core = { version = "0.1.0", path = "../xiv-auth-core" }
+zeroize = "1"
+
+[features]
+tpm = ["xiv-auth-core/tss-esapi"]

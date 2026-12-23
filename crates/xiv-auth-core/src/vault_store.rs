@@ -60,7 +60,26 @@ pub enum VaultProtectionMode {
     Tpm,
 }
 
+pub struct UnlockedVault {
+    secret: Zeroizing<Vec<u8>>,
+}
+
+impl UnlockedVault {
+    pub fn generate_otp(&self) -> Result<OtpCode, String> {
+        let secret_text = std::str::from_utf8(self.secret.as_slice())
+            .map_err(|_| "Invalid authenticator secret.")?;
+
+        totp::generate(secret_text).map_err(str::to_owned)
+    }
+}
+
 impl AuthenticatorVault {
+    pub fn unlock(&self, passphrase: &str) -> Result<UnlockedVault, String> {
+        Ok(UnlockedVault {
+            secret: self.decrypt_secret(passphrase)?,
+        })
+    }
+
     pub fn protection_mode(&self) -> VaultProtectionMode {
         match &self.protection {
             KeyProtection::Password(_) => VaultProtectionMode::Password,
