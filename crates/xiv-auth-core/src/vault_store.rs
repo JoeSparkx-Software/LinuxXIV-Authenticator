@@ -94,6 +94,19 @@ impl AuthenticatorVault {
     }
 
     #[cfg(feature = "tss-esapi")]
+    pub fn create_tpm_pin(secret: &str, pin: &str) -> Result<Self, String> {
+        Self::create_tpm_using(secret, pin, tpm_protector::protect_with_pin)
+    }
+
+    pub fn uses_pin(&self) -> bool {
+        match &self.protection {
+            KeyProtection::Password(_) => false,
+            #[cfg(feature = "tss-esapi")]
+            KeyProtection::Tpm(protected) => protected.is_pin(),
+        }
+    }
+
+    #[cfg(feature = "tss-esapi")]
     fn create_tpm_using(
         secret: &str,
         passphrase: &str,
@@ -161,7 +174,11 @@ impl AuthenticatorVault {
             }
             #[cfg(feature = "tss-esapi")]
             KeyProtection::Tpm(protected_key) => {
-                tpm_protector::unprotect_with_passphrase(protected_key, password)?
+                if protected_key.is_pin() {
+                    tpm_protector::unprotect_with_pin(protected_key, password)?
+                } else {
+                    tpm_protector::unprotect_with_passphrase(protected_key, password)?
+                }
             }
         };
 

@@ -343,6 +343,90 @@ pub fn unprotect_with_passphrase(
     unprotect_passphrase_at(tcti, protected, passphrase)
 }
 
+const PIN_AUTH_VERSION: u8 = 2;
+const PIN_AUTH_CONTEXT: &[u8] = b"xiv-auth:tpm-pin:v1";
+
+impl TpmPassphraseProtectedKey {
+    pub fn is_pin(&self) -> bool {
+        self.version == PIN_AUTH_VERSION
+    }
+}
+
+fn validate_pin(pin: &str) -> Result<(), &'static str> {
+    if !(6..=12).contains(&pin.len()) || !pin.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("Use a PIN containing 6 to 12 digits.");
+    }
+
+    Ok(())
+}
+
+fn derive_pin_authorization(
+    pin: &str,
+    salt: &[u8; AUTH_SALT_SIZE],
+) -> Result<VaultKey, &'static str> {
+    validate_pin(pin)?;
+
+    let mut domain_salt = PIN_AUTH_CONTEXT.to_vec();
+    domain_salt.extend_from_slice(salt);
+
+    crate::password_protector::derive_key(pin, &domain_salt)
+}
+
+pub(crate) fn protect_pin_at(
+    tcti: TctiNameConf,
+    key: &VaultKey,
+    pin: &str,
+) -> Result<TpmPassphraseProtectedKey, String> {
+    validate_pin(pin)?;
+
+    let mut salt = [0u8; AUTH_SALT_SIZE];
+
+    getrandom::fill(&mut salt).map_err(|_| "Unable to generate TPM authorization salt.")?;
+
+    let authorization = derive_pin_authorization(pin, &salt)?;
+
+    let sealed_key = seal_at(tcti, key, &authorization).map_err(|error| error.to_string())?;
+
+    Ok(TpmPassphraseProtectedKey {
+        version: PIN_AUTH_VERSION,
+        salt,
+        sealed_key,
+    })
+}
+
+pub(crate) fn unprotect_pin_at(
+    tcti: TctiNameConf,
+    protected: &TpmPassphraseProtectedKey,
+    pin: &str,
+) -> Result<VaultKey, String> {
+    if protected.version != PIN_AUTH_VERSION {
+        return Err("Unsupported TPM PIN authorization version.".into());
+    }
+
+    let authorization = derive_pin_authorization(pin, &protected.salt)?;
+
+    unseal_at(tcti, &protected.sealed_key, &authorization)
+}
+
+pub fn protect_with_pin(key: &VaultKey, pin: &str) -> Result<TpmPassphraseProtectedKey, String> {
+    let tcti = HARDWARE_TCTI
+        .parse::<TctiNameConf>()
+        .map_err(|error| error.to_string())?;
+
+    protect_pin_at(tcti, key, pin)
+}
+
+pub fn unprotect_with_pin(
+    protected: &TpmPassphraseProtectedKey,
+    pin: &str,
+) -> Result<VaultKey, String> {
+    let tcti = HARDWARE_TCTI
+        .parse::<TctiNameConf>()
+        .map_err(|error| error.to_string())?;
+
+    unprotect_pin_at(tcti, protected, pin)
+}
+
 #[cfg(test)]
 mod passphrase_tests {
     use super::*;
@@ -407,5 +491,70 @@ mod passphrase_tests {
         assert_eq!(&key[..], &recovered[..]);
 
         println!("TPM passphrase protection verified.");
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn validates_pin_format() {
+        assert!(validate_pin("482759").is_ok());
+        assert!(validate_pin("04827590").is_ok());
+
+        assert!(validate_pin("12345").is_err());
+        assert!(validate_pin("1234567890123").is_err());
+        assert!(validate_pin("abcdef").is_err());
+        assert!(validate_pin("123 456").is_err());
+    }
+
+    #[test]
+    fn pin_authorization_uses_separate_context() {
+        let salt = [42u8; AUTH_SALT_SIZE];
+        let pin = "482759";
+
+        let first = derive_pin_authorization(pin, &salt).unwrap();
+
+        let second = derive_pin_authorization(pin, &salt).unwrap();
+
+        assert_eq!(&first[..], &second[..]);
+
+        let different_salt = derive_pin_authorization(pin, &[43u8; AUTH_SALT_SIZE]).unwrap();
+
+        assert_ne!(&first[..], &different_salt[..]);
+    }
+
+    #[test]
+    #[ignore = "Requires the isolated software TPM"]
+    fn pin_protected_key_round_trip() {
+        let emulator = || {
+            "swtpm:host=127.0.0.1,port=23210"
+                .parse::<TctiNameConf>()
+                .unwrap()
+        };
+
+        let mut key = Zeroizing::new([0u8; KEY_SIZE]);
+        getrandom::fill(&mut key[..]).unwrap();
+
+        let pin = "482759";
+
+        let protected = protect_pin_at(emulator(), &key, pin).unwrap();
+
+        assert!(protected.is_pin());
+
+        let json = serde_json::to_string(&protected).unwrap();
+
+        let restored: TpmPassphraseProtectedKey = serde_json::from_str(&json).unwrap();
+
+        let recovered = unprotect_pin_at(emulator(), &restored, pin).unwrap();
+
+        assert_eq!(&key[..], &recovered[..]);
+
+        assert!(unprotect_passphrase_at(emulator(), &restored, pin).is_err());
+
+        assert!(unprotect_pin_at(emulator(), &restored, "482758").is_err());
+
+        println!("TPM PIN protection successfully verified.");
     }
 }

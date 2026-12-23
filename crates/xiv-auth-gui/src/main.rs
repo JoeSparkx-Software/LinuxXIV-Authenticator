@@ -19,9 +19,17 @@ use zeroize::Zeroizing;
 
 const SESSION_TIMEOUT: Duration = Duration::from_secs(300);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SetupProtection {
+    Password,
+    TpmPassphrase,
+    TpmPin,
+}
+
 struct App {
     status: String,
     has_vault: bool,
+    vault_uses_pin: bool,
     can_create: bool,
     setup_secret: Zeroizing<String>,
     imported_accounts: Vec<Arc<ImportedAccount>>,
@@ -46,7 +54,7 @@ enum Message {
     PassphraseChanged(String),
     SecretChanged(String),
     ConfirmationChanged(String),
-    Create(bool),
+    Create(SetupProtection),
     CreateFinished(Result<(), String>),
     Unlock,
     UnlockFinished(Result<Arc<UnlockedVault>, String>),
@@ -91,6 +99,7 @@ impl App {
         let mut app = Self {
             status: String::new(),
             has_vault: false,
+            vault_uses_pin: false,
             can_create: false,
             setup_secret: Zeroizing::new(String::new()),
             imported_accounts: Vec::new(),
@@ -112,6 +121,7 @@ impl App {
 
     fn reload(&mut self) {
         self.has_vault = false;
+        self.vault_uses_pin = false;
         self.can_create = false;
 
         let path = match default_vault_path() {
@@ -138,9 +148,13 @@ impl App {
         match AuthenticatorVault::load(&path) {
             Ok(vault) => {
                 self.has_vault = true;
+                self.vault_uses_pin = vault.uses_pin();
 
                 self.status = match vault.protection_mode() {
                     VaultProtectionMode::Password => "Password-protected vault locked.".into(),
+                    VaultProtectionMode::Tpm if self.vault_uses_pin => {
+                        "TPM PIN-protected vault locked.".into()
+                    }
                     VaultProtectionMode::Tpm => "TPM-protected vault locked.".into(),
                 };
             }
@@ -271,7 +285,9 @@ impl App {
                 self.confirmation = Zeroizing::new(value);
             }
 
-            Message::Create(tpm) => {
+            Message::Create(protection) => {
+                let tpm = protection != SetupProtection::Password;
+                let pin = protection == SetupProtection::TpmPin;
                 if self.busy || !self.can_create {
                     return Task::none();
                 }
@@ -282,11 +298,19 @@ impl App {
                 }
 
                 if self.passphrase.as_str() != self.confirmation.as_str() {
-                    self.status = "Passphrases do not match.".into();
+                    self.status = "Credentials do not match.".into();
                     return Task::none();
                 }
 
-                if self.passphrase.chars().count() < 12 || self.passphrase.trim().is_empty() {
+                if pin {
+                    if !(6..=12).contains(&self.passphrase.len())
+                        || !self.passphrase.bytes().all(|c| c.is_ascii_digit())
+                    {
+                        self.status = "Use a PIN containing 6 to 12 digits.".into();
+                        return Task::none();
+                    }
+                } else if self.passphrase.chars().count() < 12 || self.passphrase.trim().is_empty()
+                {
                     self.status = "Use at least 12 characters.".into();
                     return Task::none();
                 }
@@ -312,10 +336,17 @@ impl App {
                             let vault = if tpm {
                                 #[cfg(feature = "tpm")]
                                 {
-                                    AuthenticatorVault::create_tpm(
-                                        secret.as_str(),
-                                        passphrase.as_str(),
-                                    )?
+                                    if pin {
+                                        AuthenticatorVault::create_tpm_pin(
+                                            secret.as_str(),
+                                            passphrase.as_str(),
+                                        )?
+                                    } else {
+                                        AuthenticatorVault::create_tpm(
+                                            secret.as_str(),
+                                            passphrase.as_str(),
+                                        )?
+                                    }
                                 }
 
                                 #[cfg(not(feature = "tpm"))]
@@ -346,7 +377,11 @@ impl App {
 
                 match result {
                     Ok(()) => {
-                        self.status = "Vault created. Enter your passphrase to unlock.".into();
+                        self.status = if self.vault_uses_pin {
+                            "Vault created. Enter your PIN to unlock.".into()
+                        } else {
+                            "Vault created. Enter your passphrase to unlock.".into()
+                        };
                     }
                     Err(error) => self.status = error,
                 }
@@ -608,32 +643,50 @@ impl App {
                         .padding(10),
                 )
                 .push(
-                    text_input("New passphrase", self.passphrase.as_str())
+                    text_input("New passphrase or PIN", self.passphrase.as_str())
                         .secure(true)
                         .on_input(Message::PassphraseChanged)
                         .padding(10),
                 )
                 .push(
-                    text_input("Confirm passphrase", self.confirmation.as_str())
+                    text_input("Confirm passphrase or PIN", self.confirmation.as_str())
                         .secure(true)
                         .on_input(Message::ConfirmationChanged)
                         .padding(10),
                 )
-                .push(button("Create password vault").on_press(Message::Create(false)));
+                .push(
+                    button("Create password vault")
+                        .on_press(Message::Create(SetupProtection::Password)),
+                );
 
             if cfg!(feature = "tpm") {
-                content = content.push(button("Create TPM vault").on_press(Message::Create(true)));
+                content = content
+                    .push(
+                        button("Create TPM passphrase vault")
+                            .on_press(Message::Create(SetupProtection::TpmPassphrase)),
+                    )
+                    .push(
+                        button("Create TPM PIN vault")
+                            .on_press(Message::Create(SetupProtection::TpmPin)),
+                    );
             }
 
             content = content.push(text("Keep your phone authenticator as a backup.").size(12));
         } else if self.has_vault {
             content = content
                 .push(
-                    text_input("Vault passphrase", self.passphrase.as_str())
-                        .secure(true)
-                        .on_input(Message::PassphraseChanged)
-                        .on_submit(Message::Unlock)
-                        .padding(10),
+                    text_input(
+                        if self.vault_uses_pin {
+                            "Vault PIN"
+                        } else {
+                            "Vault passphrase"
+                        },
+                        self.passphrase.as_str(),
+                    )
+                    .secure(true)
+                    .on_input(Message::PassphraseChanged)
+                    .on_submit(Message::Unlock)
+                    .padding(10),
                 )
                 .push(button("Unlock").on_press(Message::Unlock));
         } else {
@@ -652,7 +705,7 @@ fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title("Linux XIV Authenticator")
         .theme(Theme::Dark)
-        .window_size((480.0, 580.0))
+        .window_size((480.0, 640.0))
         .subscription(App::subscription)
         .centered()
         .run()

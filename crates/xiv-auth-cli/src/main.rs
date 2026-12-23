@@ -9,7 +9,7 @@ fn prompt_secret(prompt: &str) -> Result<Zeroizing<String>, &'static str> {
         .map_err(|_| "Unable to read secure terminal input.")
 }
 
-fn initialise(tpm: bool) -> Result<(), String> {
+fn initialise(tpm: bool, pin: bool) -> Result<(), String> {
     if tpm && !cfg!(feature = "tpm") {
         return Err("This build does not include TPM support.".into());
     }
@@ -23,7 +23,9 @@ fn initialise(tpm: bool) -> Result<(), String> {
     }
 
     eprintln!("Linux XIV Authenticator setup");
-    if tpm {
+    if pin {
+        eprintln!("Creating a TPM PIN-protected vault.");
+    } else if tpm {
         eprintln!("Creating a TPM-protected vault.");
     } else {
         eprintln!("Creating a password-protected vault.");
@@ -32,17 +34,26 @@ fn initialise(tpm: bool) -> Result<(), String> {
 
     let secret = prompt_secret("Base32 secret: ")?;
 
-    let password = prompt_secret("New passphrase: ")?;
-    let confirmation = prompt_secret("Confirm passphrase: ")?;
+    let password = prompt_secret(if pin { "New PIN: " } else { "New passphrase: " })?;
+
+    let confirmation = prompt_secret(if pin {
+        "Confirm PIN: "
+    } else {
+        "Confirm passphrase: "
+    })?;
 
     if password.as_str() != confirmation.as_str() {
-        return Err("Passphrases do not match.".into());
+        return Err("Credentials do not match.".into());
     }
 
     let vault = if tpm {
         #[cfg(feature = "tpm")]
         {
-            AuthenticatorVault::create_tpm(secret.as_str(), password.as_str())?
+            if pin {
+                AuthenticatorVault::create_tpm_pin(secret.as_str(), password.as_str())?
+            } else {
+                AuthenticatorVault::create_tpm(secret.as_str(), password.as_str())?
+            }
         }
 
         #[cfg(not(feature = "tpm"))]
@@ -65,7 +76,11 @@ fn generate_code() -> Result<(), String> {
     let path = default_vault_path()?;
     let vault = AuthenticatorVault::load(&path)?;
 
-    let password = prompt_secret("Vault passphrase: ")?;
+    let password = prompt_secret(if vault.uses_pin() {
+        "Vault PIN: "
+    } else {
+        "Vault passphrase: "
+    })?;
 
     let otp = vault.generate_otp(password.as_str())?;
 
@@ -81,6 +96,7 @@ fn show_help() {
 Usage:
   xiv-auth init        Create a password-protected vault
   xiv-auth init-tpm    Create a TPM-protected vault
+  xiv-auth init-tpm-pin Create a TPM PIN-protected vault
   xiv-auth code        Generate the current OTP
   xiv-auth path        Display the vault location
   xiv-auth --version   Display version
@@ -97,8 +113,9 @@ fn run() -> Result<(), String> {
     }
 
     match command.as_deref().and_then(|s| s.to_str()) {
-        Some("init") => initialise(false),
-        Some("init-tpm") => initialise(true),
+        Some("init") => initialise(false, false),
+        Some("init-tpm") => initialise(true, false),
+        Some("init-tpm-pin") => initialise(true, true),
         Some("code") => generate_code(),
 
         Some("path") => {
