@@ -10,6 +10,8 @@ pub const TAG_SIZE: usize = 16;
 
 pub type VaultKey = Zeroizing<[u8; KEY_SIZE]>;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EncryptedPayload {
     pub nonce: [u8; NONCE_SIZE],
     pub ciphertext: Vec<u8>,

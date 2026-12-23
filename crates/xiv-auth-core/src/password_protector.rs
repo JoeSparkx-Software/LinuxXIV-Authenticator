@@ -12,6 +12,8 @@ const PARALLELISM: u32 = 4;
 
 const KEY_CONTEXT: &[u8] = b"xiv-auth:password:key-wrap:v1";
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PasswordProtectedKey {
     pub version: u8,
     pub salt: [u8; SALT_SIZE],
