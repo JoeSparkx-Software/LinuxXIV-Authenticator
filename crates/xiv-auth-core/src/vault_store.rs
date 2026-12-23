@@ -74,6 +74,24 @@ impl UnlockedVault {
 }
 
 impl AuthenticatorVault {
+    pub fn delete_saved(path: &Path) -> Result<(), &'static str> {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or("Invalid vault path.")?;
+
+        check_directory(parent)?;
+
+        let metadata =
+            fs::symlink_metadata(path).map_err(|_| "Unable to inspect authenticator vault.")?;
+
+        if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
+            return Err("Vault file permissions are unsafe.");
+        }
+
+        fs::remove_file(path).map_err(|_| "Unable to delete authenticator vault.")
+    }
+
     pub fn unlock(&self, passphrase: &str) -> Result<UnlockedVault, String> {
         Ok(UnlockedVault {
             secret: self.decrypt_secret(passphrase)?,

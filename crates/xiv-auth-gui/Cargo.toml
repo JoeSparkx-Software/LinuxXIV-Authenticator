@@ -2,13 +2,21 @@
 name = "xiv-auth-gui"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "x11", "wayland", "tokio"] }
+dirs = "7"
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "x11", "wayland", "tokio", "image", "advanced"] }
+open = "5"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
 tokio = { version = "1", features = ["rt"] }
+ureq = { version = "3", features = ["json"] }
 xiv-auth-core = { version = "0.1.0", path = "../xiv-auth-core" }
 zeroize = "1"
 

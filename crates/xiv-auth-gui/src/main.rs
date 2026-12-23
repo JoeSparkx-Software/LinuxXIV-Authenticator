@@ -4,10 +4,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iced::{
-    Alignment, Element, Length, Subscription, Task, Theme,
-    widget::{button, column, container, progress_bar, text, text_input},
-};
+use iced::widget::image::Handle;
+use iced::{Element, Subscription, Task, Theme};
+
+mod pages;
+mod settings;
+mod ui;
+mod updates;
+
+use settings::{AutoLock, Preferences, ThemeChoice};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Authenticator,
+    Settings,
+    About,
+    ConfirmDelete,
+}
 
 use xiv_auth_core::otp_import::ImportedAccount;
 use xiv_auth_core::qr_import::import_image;
@@ -17,16 +30,32 @@ use xiv_auth_core::vault_store::{
 use xiv_auth_core::xiv_launcher::DeliveryStatus;
 use zeroize::Zeroizing;
 
-const SESSION_TIMEOUT: Duration = Duration::from_secs(300);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SetupProtection {
     Password,
     TpmPassphrase,
     TpmPin,
 }
 
+impl fmt::Display for SetupProtection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Password => "Passphrase",
+            Self::TpmPassphrase => "TPM + Passphrase",
+            Self::TpmPin => "TPM + PIN",
+        })
+    }
+}
+
 struct App {
+    update_status: String,
+    update_checking: bool,
+    available_update: Option<String>,
+    page: Page,
+    preferences: Preferences,
+    app_icon: Handle,
+    jss_logo: Handle,
+    setup_protection: SetupProtection,
     status: String,
     has_vault: bool,
     vault_uses_pin: bool,
@@ -46,6 +75,16 @@ struct App {
 
 #[derive(Clone)]
 enum Message {
+    CheckUpdates,
+    UpdateChecked(Result<Option<String>, String>),
+    OpenReleases,
+    OpenWebsite,
+    OpenRepository,
+    OpenKofi,
+    Navigate(Page),
+    ThemeChanged(ThemeChoice),
+    AutoLockChanged(AutoLock),
+    DeleteVault,
     Refresh,
     ImportQr,
     ImportFinished(Result<Option<Vec<Arc<ImportedAccount>>>, String>),
@@ -54,6 +93,7 @@ enum Message {
     PassphraseChanged(String),
     SecretChanged(String),
     ConfirmationChanged(String),
+    ProtectionChanged(SetupProtection),
     Create(SetupProtection),
     CreateFinished(Result<(), String>),
     Unlock,
@@ -71,6 +111,16 @@ enum Message {
 impl fmt::Debug for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Navigate(_) => "Navigate",
+            Self::ThemeChanged(_) => "ThemeChanged",
+            Self::AutoLockChanged(_) => "AutoLockChanged",
+            Self::DeleteVault => "DeleteVault",
+            Self::OpenWebsite => "OpenWebsite",
+            Self::OpenRepository => "OpenRepository",
+            Self::OpenKofi => "OpenKofi",
+            Self::CheckUpdates => "CheckUpdates",
+            Self::UpdateChecked(_) => "UpdateChecked",
+            Self::OpenReleases => "OpenReleases",
             Self::Refresh => "Refresh",
             Self::ImportQr => "ImportQr",
             Self::ImportFinished(_) => "ImportFinished",
@@ -79,6 +129,7 @@ impl fmt::Debug for Message {
             Self::PassphraseChanged(_) => "PassphraseChanged",
             Self::SecretChanged(_) => "SecretChanged",
             Self::ConfirmationChanged(_) => "ConfirmationChanged",
+            Self::ProtectionChanged(_) => "ProtectionChanged",
             Self::Create(_) => "Create",
             Self::CreateFinished(_) => "CreateFinished",
             Self::Unlock => "Unlock",
@@ -95,8 +146,23 @@ impl fmt::Debug for Message {
 }
 
 impl App {
+    fn boot() -> (Self, Task<Message>) {
+        let mut app = Self::new();
+        let task = app.update(Message::CheckUpdates);
+
+        (app, task)
+    }
+
     fn new() -> Self {
         let mut app = Self {
+            update_status: "Not checked yet.".into(),
+            update_checking: false,
+            available_update: None,
+            page: Page::Authenticator,
+            preferences: Preferences::load(),
+            app_icon: Handle::from_bytes(ui::APP_ICON),
+            jss_logo: Handle::from_bytes(ui::JSS_LOGO),
+            setup_protection: SetupProtection::Password,
             status: String::new(),
             has_vault: false,
             vault_uses_pin: false,
@@ -163,6 +229,7 @@ impl App {
     }
 
     fn lock(&mut self) {
+        self.page = Page::Authenticator;
         self.launch_pending_until = None;
         self.unlocked = None;
         self.unlocked_at = None;
@@ -200,6 +267,127 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Navigate(page) => {
+                if !self.busy && self.launch_pending_until.is_none() {
+                    self.page = page;
+                }
+            }
+
+            Message::ThemeChanged(theme) => {
+                self.preferences.theme = theme;
+
+                if let Err(error) = self.preferences.save() {
+                    self.status = format!("Unable to save settings: {error}");
+                } else {
+                    self.status = "Settings saved.".into();
+                }
+            }
+
+            Message::AutoLockChanged(auto_lock) => {
+                self.preferences.auto_lock = auto_lock;
+
+                if let Err(error) = self.preferences.save() {
+                    self.status = format!("Unable to save settings: {error}");
+                } else {
+                    self.status = "Settings saved.".into();
+                }
+            }
+
+            Message::DeleteVault => {
+                if self.page != Page::ConfirmDelete
+                    || self.unlocked.is_none()
+                    || self.busy
+                    || self.launch_pending_until.is_some()
+                {
+                    return Task::none();
+                }
+
+                if self.unlocked_at.is_some_and(|started| {
+                    started.elapsed() >= self.preferences.auto_lock.duration()
+                }) {
+                    self.lock();
+                    return Task::none();
+                }
+
+                let result =
+                    default_vault_path().and_then(|path| AuthenticatorVault::delete_saved(&path));
+
+                match result {
+                    Ok(()) => {
+                        self.lock();
+                        self.setup_secret = Zeroizing::new(String::new());
+                        self.confirmation = Zeroizing::new(String::new());
+                        self.imported_accounts.clear();
+                        self.status = "Authenticator deleted.".into();
+                    }
+                    Err(error) => {
+                        self.status = error.into();
+                    }
+                }
+            }
+
+            Message::OpenWebsite => {
+                if let Err(error) = open::that_detached("https://joesparkx-software.github.io/") {
+                    self.status = error.to_string();
+                }
+            }
+
+            Message::OpenRepository => {
+                if let Err(error) = open::that_detached(
+                    "https://github.com/JoeSparkx-Software/LinuxXIV-Authenticator",
+                ) {
+                    self.status = error.to_string();
+                }
+            }
+
+            Message::OpenKofi => {
+                if let Err(error) = open::that_detached("https://ko-fi.com/joesparkx") {
+                    self.status = error.to_string();
+                }
+            }
+
+            Message::CheckUpdates => {
+                if self.update_checking {
+                    return Task::none();
+                }
+
+                self.update_checking = true;
+                self.update_status = "Checking for updates...".into();
+
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(updates::check)
+                            .await
+                            .map_err(|_| "Update check failed.".to_owned())?
+                    },
+                    Message::UpdateChecked,
+                );
+            }
+
+            Message::UpdateChecked(result) => {
+                self.update_checking = false;
+
+                match result {
+                    Ok(Some(version)) => {
+                        self.update_status = format!("Version {version} is available.");
+                        self.available_update = Some(version);
+                    }
+                    Ok(None) => {
+                        self.available_update = None;
+                        self.update_status = "No newer compatible release found.".into();
+                    }
+                    Err(_) => {
+                        self.update_status = "Unable to check for updates.".into();
+                    }
+                }
+            }
+
+            Message::OpenReleases => {
+                if let Err(error) = open::that_detached(updates::RELEASES_PAGE) {
+                    self.status = error.to_string();
+                }
+            }
+
             Message::Refresh => {
                 if !self.busy && self.unlocked.is_none() {
                     self.reload();
@@ -283,6 +471,12 @@ impl App {
 
             Message::ConfirmationChanged(value) => {
                 self.confirmation = Zeroizing::new(value);
+            }
+
+            Message::ProtectionChanged(protection) => {
+                self.setup_protection = protection;
+                self.passphrase = Zeroizing::new(String::new());
+                self.confirmation = Zeroizing::new(String::new());
             }
 
             Message::Create(protection) => {
@@ -433,10 +627,9 @@ impl App {
                     return Task::none();
                 }
 
-                if self
-                    .unlocked_at
-                    .is_some_and(|started| started.elapsed() >= SESSION_TIMEOUT)
-                {
+                if self.unlocked_at.is_some_and(|started| {
+                    started.elapsed() >= self.preferences.auto_lock.duration()
+                }) {
                     self.lock();
                     return Task::none();
                 }
@@ -480,10 +673,9 @@ impl App {
                     return Task::none();
                 }
 
-                if self
-                    .unlocked_at
-                    .is_some_and(|started| started.elapsed() >= SESSION_TIMEOUT)
-                {
+                if self.unlocked_at.is_some_and(|started| {
+                    started.elapsed() >= self.preferences.auto_lock.duration()
+                }) {
                     self.lock();
                     return Task::none();
                 }
@@ -538,10 +730,9 @@ impl App {
             }
 
             Message::CopyOtp => {
-                if self
-                    .unlocked_at
-                    .is_some_and(|started| started.elapsed() >= SESSION_TIMEOUT)
-                {
+                if self.unlocked_at.is_some_and(|started| {
+                    started.elapsed() >= self.preferences.auto_lock.duration()
+                }) {
                     self.lock();
                     return Task::none();
                 }
@@ -561,10 +752,9 @@ impl App {
             Message::Lock => self.lock(),
 
             Message::Tick => {
-                if self
-                    .unlocked_at
-                    .is_some_and(|started| started.elapsed() >= SESSION_TIMEOUT)
-                {
+                if self.unlocked_at.is_some_and(|started| {
+                    started.elapsed() >= self.preferences.auto_lock.duration()
+                }) {
                     self.lock();
                 } else {
                     self.refresh_otp();
@@ -598,114 +788,26 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let mut content = column![text("Linux XIV Authenticator").size(26),]
-            .spacing(18)
-            .padding(24)
-            .align_x(Alignment::Center);
-
-        if !self.can_create {
-            content = content.push(text(self.code.as_str()).size(58));
-        }
-
-        if self.unlocked.is_some() {
-            content = content
-                .push(progress_bar(0.0..=30.0, self.remaining as f32))
-                .push(text(format!("{} seconds remaining", self.remaining)))
-                .push(button("Copy OTP").on_press(Message::CopyOtp))
-                .push(button("Send to XIVLauncher").on_press(Message::SendToLauncher))
-                .push(button("Launch XIV & Send OTP").on_press(Message::LaunchAndSend))
-                .push(button("Lock").on_press(Message::Lock));
-        } else if self.busy {
-            content = content.push(text("Please wait..."));
-        } else if self.can_create && !self.imported_accounts.is_empty() {
-            let mut accounts = iced::widget::Column::new().spacing(10);
-
-            for (index, account) in self.imported_accounts.iter().enumerate() {
-                accounts = accounts.push(
-                    button(text(account.display_name()))
-                        .width(Length::Fill)
-                        .on_press(Message::ChooseAccount(index)),
-                );
-            }
-
-            content = content
-                .push(text("Select an authenticator account").size(18))
-                .push(iced::widget::scrollable(accounts).height(Length::Fixed(240.0)))
-                .push(button("Cancel").on_press(Message::CancelQrSelection));
-        } else if self.can_create {
-            content = content
-                .push(text("Create authenticator vault").size(18))
-                .push(button("Import QR image").on_press(Message::ImportQr))
-                .push(
-                    text_input("Base32 authenticator secret", self.setup_secret.as_str())
-                        .secure(true)
-                        .on_input(Message::SecretChanged)
-                        .padding(10),
-                )
-                .push(
-                    text_input("New passphrase or PIN", self.passphrase.as_str())
-                        .secure(true)
-                        .on_input(Message::PassphraseChanged)
-                        .padding(10),
-                )
-                .push(
-                    text_input("Confirm passphrase or PIN", self.confirmation.as_str())
-                        .secure(true)
-                        .on_input(Message::ConfirmationChanged)
-                        .padding(10),
-                )
-                .push(
-                    button("Create password vault")
-                        .on_press(Message::Create(SetupProtection::Password)),
-                );
-
-            if cfg!(feature = "tpm") {
-                content = content
-                    .push(
-                        button("Create TPM passphrase vault")
-                            .on_press(Message::Create(SetupProtection::TpmPassphrase)),
-                    )
-                    .push(
-                        button("Create TPM PIN vault")
-                            .on_press(Message::Create(SetupProtection::TpmPin)),
-                    );
-            }
-
-            content = content.push(text("Keep your phone authenticator as a backup.").size(12));
-        } else if self.has_vault {
-            content = content
-                .push(
-                    text_input(
-                        if self.vault_uses_pin {
-                            "Vault PIN"
-                        } else {
-                            "Vault passphrase"
-                        },
-                        self.passphrase.as_str(),
-                    )
-                    .secure(true)
-                    .on_input(Message::PassphraseChanged)
-                    .on_submit(Message::Unlock)
-                    .padding(10),
-                )
-                .push(button("Unlock").on_press(Message::Unlock));
-        } else {
-            content = content.push(button("Refresh").on_press(Message::Refresh));
-        }
-
-        content = content
-            .push(text(self.status.as_str()).size(14))
-            .push(text("JSS Software").size(12));
-
-        container(content).center(Length::Fill).into()
+        ui::view(self)
     }
 }
 
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
+    iced::application(App::boot, App::update, App::view)
         .title("Linux XIV Authenticator")
-        .theme(Theme::Dark)
-        .window_size((480.0, 640.0))
+        .theme(|app: &App| match app.preferences.theme {
+            ThemeChoice::Dark => Theme::Dark,
+            ThemeChoice::Light => Theme::Light,
+        })
+        .window(iced::window::Settings {
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: "io.github.JoeSparkx_Software.LinuxXIVAuthenticator".into(),
+                ..Default::default()
+            },
+            size: iced::Size::new(460.0, 600.0),
+            icon: iced::window::icon::from_file_data(ui::APP_ICON, None).ok(),
+            ..Default::default()
+        })
         .subscription(App::subscription)
         .centered()
         .run()

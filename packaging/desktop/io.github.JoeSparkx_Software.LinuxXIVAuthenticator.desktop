@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Linux XIV Authenticator
+Comment=Desktop OTP authenticator for Final Fantasy XIV
+Exec=xiv-auth-gui
+Icon=io.github.JoeSparkx_Software.LinuxXIVAuthenticator
+Terminal=false
+Categories=Game;Utility;
+StartupNotify=true
+StartupWMClass=io.github.JoeSparkx_Software.LinuxXIVAuthenticator
