@@ -1,543 +1,172 @@
-# Windows XIV Authenticator — Setup Guide
+# Linux XIV Authenticator — setup
 
-This guide explains how to install, configure, and use Windows XIV Authenticator 2.0 with XIVLauncher.
+This guide covers the Rust/Iced Linux application. It is not an installation guide for the separate Windows version.
 
-Windows XIV Authenticator is designed to act as an additional local authenticator. You can keep the same TOTP account on your phone as a backup while using the Windows application for convenience.
+## Installation
 
-## Supported systems
+Download a compatible package from [GitHub Releases](https://github.com/JoeSparkx-Software/LinuxXIV-Authenticator/releases) when one is published. Development packages may be available from the project's GitHub Actions runs.
 
-Windows XIV Authenticator 2.x is intended for supported Windows 11 systems with:
+Install the downloaded package from the directory containing it:
 
-- Windows 11 x64
-- TPM 2.0 enabled and available
-- Windows Hello configured for the current Windows account
+```bash
+# Debian, Ubuntu and Pop!_OS
+sudo apt install ./linux-xiv-authenticator_*.deb
 
-Windows XIV Authenticator 2.x requires Windows 11 x64 and a working TPM 2.0. The application requires the Microsoft Platform Crypto Provider and does not fall back to software-backed key storage.
-
-Unsupported Windows 11 installations without a usable TPM 2.0 should use the legacy Windows XIV Authenticator 1.0.x release.
-
-If your PC does not meet the v2 hardware requirements, install the latest Windows XIV Authenticator 1.0.x release instead.
-
-Version 1.0.x remains available as the legacy compatibility release and uses Windows DPAPI-based storage. It does not provide the TPM-backed vault used by version 2.x.
-
----
-
-## 1. Install Windows XIV Authenticator
-
-Download the latest official installer from:
-
-```text
-https://github.com/JoeSparkx-Software/WindowsXIV-Authenticator/releases
+# Fedora
+sudo dnf install ./linux-xiv-authenticator-*.rpm
 ```
 
-Run:
+Use the command for your distribution only. Install a package built for a compatible distribution and architecture; do not force incompatible library dependencies. Current CI targets Ubuntu 24.04 (Debian package) and Fedora 44 (RPM), both x86-64. Pop!_OS has been used in development. Broader distribution and architecture support is not guaranteed.
 
-```text
-WindowsXIVAuthenticator-Setup-2.0.0.exe
+Open Linux XIV Authenticator from your applications menu, or use:
+
+```bash
+xiv-auth-gui
 ```
 
-The default installation location is:
+Do not run the application as root. If you prefer a terminal, see the [CLI guide](CLI.md).
 
-```text
-%LOCALAPPDATA%\Programs\JSS Software\XIV Authenticator
+## Set up an authenticator
+
+Keep your existing phone authenticator working throughout setup. You need the existing TOTP secret, not a six-digit code. The secret is the shared key that generates successive codes.
+
+On the Authenticator page, either:
+
+- Enter the Base32 secret manually.
+- Choose **Import QR image** and select a PNG, JPEG or WebP image containing a compatible authenticator QR code.
+
+The application accepts standard TOTP provisioning QR codes and Google Authenticator migration QR codes (versions 1 and 2). When the file contains multiple compatible accounts, choose the account you want to store. The current vault stores **one account**, not an entire password-manager collection.
+
+Only SHA-1 TOTP with six digits and a 30-second period is supported. HOTP and other configurations are not supported. Importing an existing secret does not transfer or delete it from your phone. If you cannot export your existing secret, consult your authenticator's instructions or Square Enix account recovery/setup guidance; do not remove your working authenticator just to test this application.
+
+Choose your protection method:
+
+| Method | Requirements |
+| --- | --- |
+| Passphrase | At least 12 characters; no TPM required |
+| TPM + Passphrase | Accessible TPM 2.0 and a passphrase of at least 12 characters |
+| TPM + PIN | Accessible TPM 2.0 and a PIN of 6–12 ASCII digits |
+
+Use a unique passphrase or PIN. The app does not authenticate against PAM, sudo or your desktop account; your vault credential is separate. TPM choices are only usable in a TPM-enabled build with access to the device.
+
+Enter and confirm your credential, then select **Create encrypted vault**. Unlock if prompted. Compare the displayed code with your existing authenticator before relying on the new one.
+
+QR images contain the underlying secret. Keep them private; after import, remove unnecessary copies, including cloud-synced copies where applicable.
+
+## Daily use
+
+- **Unlock vault** — enter the credential chosen at setup.
+- **Copy OTP** — copy the current code to the system clipboard.
+- **Send to XIVLauncher** — deliver a code to a launcher already waiting for OTP.
+- **Launch XIV & Send OTP** — start the detected launcher and wait for its OTP listener.
+- **Lock vault** — return to the locked state.
+
+The countdown shows when the code will change. Wait for a fresh code if it is about to expire. Repeatedly submitting the same code may fail; check your system clock and wait for a new one.
+
+### XIVLauncher configuration
+
+1. Install [XIVLauncher](https://github.com/goatcorp/XIVLauncher.Core) and set up your Square Enix account with OTP enabled.
+2. In XIVLauncher settings, enable **OTP macros**.
+3. For automatic launch and delivery, enable **Log in automatically**.
+4. Unlock Linux XIV Authenticator and select **Launch XIV & Send OTP**, or start XIVLauncher yourself, wait for its OTP prompt and select **Send to XIVLauncher**.
+
+The integration uses the existing local OTP macro listener at TCP port 4646. It does not require a provider DLL or store your Square Enix login credentials.
+
+The application checks for Flatpak `dev.goats.xivlauncher` first and otherwise tries `xivlauncher` on PATH. Automatic launching of arbitrary AppImages or custom executable paths is not currently implemented. You can launch those manually and use the send button if the macro listener is available.
+
+A successful send means the local launcher acknowledged the request, not that Square Enix accepted the login. If login fails, verify the correct account, clock and code before trying again.
+
+### Settings and deletion
+
+The Settings page provides dark/light themes and automatic locking after 1, 5, 15 or 30 minutes from unlock.
+
+To remove the stored secret, first unlock the vault. In **Settings**, choose **Delete authenticator** and confirm. The button is disabled while locked. This removes the local vault, not the authenticator registered with Square Enix, and cannot be undone within this application.
+
+Keep a verified backup before deleting or changing protection methods. There is currently no in-place change of vault protection method or forgotten-credential recovery.
+
+## TPM troubleshooting
+
+The optional TPM backend opens `/dev/tpmrm0` as your normal user. A TPM may be physically present but inaccessible due to distribution permissions or firmware configuration.
+
+Check that the device exists and is accessible:
+
+```bash
+ls -l /dev/tpmrm0
+id
+tpm2_getcap -T device:/dev/tpmrm0 properties-fixed
 ```
 
-The installer includes:
+The last command requires the distribution's `tpm2-tools` package. A permission-denied error is not proof of a missing TPM. Consult your distribution or system administrator for an appropriate access policy. Do not make the device world-writable, run the GUI as root, clear the TPM or change its hierarchy configuration for this application. If you cannot use TPM protection, select the passphrase-only option during initial setup.
 
-```text
-WindowsXIVAuthenticator.exe
-xiv-auth.exe
+TPM-protected vaults depend on the original hardware and correct credential. Repeated wrong credentials can trigger the TPM's shared dictionary-attack lockout. Do not repeatedly guess or reset the TPM to recover a vault. See [Security](SECURITY.md).
+
+## Data locations
+
+| Data | Default path |
+| --- | --- |
+| Encrypted vault | `~/.local/share/xiv-authenticator/vault.json` |
+| GUI preferences | `~/.config/xiv-authenticator/settings.json` |
+
+The application honours `XDG_DATA_HOME` and `XDG_CONFIG_HOME`. The CLI's `xiv-auth path` prints the actual vault path. The Windows vault format is not supported; import the original authenticator secret or QR image instead.
+
+## Updates
+
+The application checks GitHub Releases for newer compatible versions on startup. Open **About → Check for updates** to check manually and **View releases** to visit the download page.
+
+Updates are not installed by the application. Install an updated compatible package with your package manager. A dedicated signed APT repository is planned; do not add unverified repository keys or sources.
+
+## Building from source
+
+Use a current stable Rust toolchain (Rust 2024 edition support is required). The GUI uses Iced with the software renderer and X11/Wayland support.
+
+### Debian/Ubuntu family
+
+```bash
+sudo apt update
+sudo apt install build-essential pkg-config dpkg-dev desktop-file-utils \
+    python3-pil libtss2-dev libwayland-dev libxkbcommon-dev \
+    libxkbcommon-x11-dev libx11-dev libxi-dev libxcursor-dev \
+    libxrandr-dev libfontconfig1-dev libfreetype6-dev libdbus-1-dev
 ```
 
-The installer does not intentionally remove your authenticator vault when upgrading or uninstalling the application.
+### Fedora
 
-Application data is stored separately under:
-
-```text
-%LOCALAPPDATA%\WindowsXIVAuthenticator
+```bash
+sudo dnf install gcc gcc-c++ pkgconf-pkg-config \
+    tpm2-tss-devel wayland-devel libxkbcommon-devel libxkbcommon-x11-devel \
+    libX11-devel libXi-devel libXcursor-devel libXrandr-devel \
+    fontconfig-devel freetype-devel dbus-devel python3-pillow \
+    desktop-file-utils rpm-build redhat-rpm-config
 ```
 
----
+Package names can differ between distribution versions. TPM development libraries are needed for TPM-enabled builds; the password-only application does not require that feature.
 
-## 2. Open Windows XIV Authenticator
+From the repository root:
 
-Launch **XIV Authenticator** from the Start Menu or desktop shortcut.
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --locked
+cargo test --workspace --all-features --locked
+cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+cargo build --release --workspace --all-features --locked
 
-The main window provides access to:
+# Run graphical app
+cargo run -p xiv-auth-gui --features tpm
 
-- authenticator import;
-- current six-digit OTP generation;
-- the 30-second countdown;
-- sending the current OTP to XIVLauncher;
-- launching XIVLauncher and sending a fresh OTP;
-- application settings.
-
-Version 2 uses Windows Hello as the normal unlock gate for the authenticator vault.
-
-Depending on your Windows configuration, this may use:
-
-- Windows Hello PIN;
-- fingerprint;
-- facial recognition;
-- another supported Windows Hello method.
-
----
-
-## 3. Import your authenticator
-
-Windows XIV Authenticator is intended to act as an additional authenticator.
-
-Importing your account does not remove it from Google Authenticator or another authenticator application.
-
-Keeping the same authenticator on your phone is recommended as an independent backup.
-
-### Google Authenticator
-
-On your phone:
-
-1. Open Google Authenticator.
-2. Open the account transfer/export function.
-3. Select the Square Enix / Final Fantasy XIV account.
-4. Display the export QR code.
-5. Take a screenshot or otherwise transfer the QR image securely to your PC.
-
-In Windows XIV Authenticator:
-
-1. Click **Import QR Image**.
-2. Select the QR image.
-3. If several accounts are contained in the export, select the Square Enix account.
-4. Confirm the generated OTP matches the OTP shown on your phone.
-
-After confirming the import, securely delete any temporary screenshot containing the QR code.
-
-### Standard authenticator QR
-
-Windows XIV Authenticator can also import standard `otpauth://` QR codes.
-
-Click **Import QR Image** and select the QR image.
-
----
-
-## 4. What happens after import
-
-Version 2 stores the authenticator in a local encrypted vault:
-
-```text
-%LOCALAPPDATA%\WindowsXIVAuthenticator\vault.json
+# Create a package on the corresponding distribution
+./packaging/debian/build-deb.sh
+# OR
+./packaging/rpm/build-rpm.sh
 ```
 
-The TOTP secret is protected using AES-256-GCM with a random 256-bit vault key.
+Packages are written to `dist/`. Build on a suitable target environment to avoid linking against newer system libraries than your intended users have.
 
-That vault key is wrapped using a non-exportable Windows CNG key through the Microsoft Platform Crypto Provider.
+For development without using your real vault, create a separate data/config directory:
 
-Windows Hello is used as the application-level unlock gate.
-
-The plaintext TOTP secret is not intentionally stored in `vault.json`.
-
-For the full architecture and threat model, see `docs\SECURITY.md`.
-
----
-
-## 5. Verify the OTP
-
-After importing the authenticator, generate an OTP and compare it with the code shown by your existing authenticator.
-
-The code should match if both devices have the same TOTP registration and correct system time.
-
-Windows XIV Authenticator uses:
-
-```text
-SHA-1
-6 digits
-30-second period
+```bash
+TEST_DIR=$(mktemp -d)
+XDG_DATA_HOME="$TEST_DIR/data" XDG_CONFIG_HOME="$TEST_DIR/config" \
+    cargo run -p xiv-auth-gui --features tpm
 ```
 
-If the OTP does not match your phone, check Windows date and time synchronisation before relying on the Windows copy.
-
----
-
-## 6. Windows Hello behaviour
-
-When the application first needs to unlock the authenticator in a new process, Windows Hello is requested.
-
-Example:
-
-```text
-Open app
-→ Generate OTP
-→ Windows Hello prompt
-→ OTP displayed
-```
-
-After successful verification, the desktop application may keep the authenticator available in memory for the lifetime of that process.
-
-Additional Generate, Send, or Launch actions during the same application session normally do not repeatedly prompt for Windows Hello.
-
-Closing and reopening the application requires verification again on the next unlock.
-
----
-
-## 7. Configure XIVLauncher
-
-Open XIVLauncher.
-
-In XIVLauncher settings, enable:
-
-**Enable XL Authenticator app/OTP macro support**
-
-Save the setting.
-
-If this option was newly enabled, restart XIVLauncher before testing.
-
-Windows XIV Authenticator currently uses XIVLauncher's local OTP listener:
-
-```text
-http://127.0.0.1:4646/ffxivlauncher/<OTP>
-```
-
-This communication remains on the local PC.
-
-Only the current six-digit OTP is sent. The underlying TOTP secret is not sent to XIVLauncher.
-
----
-
-## 8. Configure the XIVLauncher path
-
-Windows XIV Authenticator automatically checks the normal XIVLauncher location:
-
-```text
-%LOCALAPPDATA%\XIVLauncher\XIVLauncher.exe
-```
-
-If XIVLauncher is installed elsewhere:
-
-1. Open **Settings** in Windows XIV Authenticator.
-2. Click **Browse...**
-3. Locate `XIVLauncher.exe`.
-4. Select it.
-
-The selected path is saved locally for future launches.
-
----
-
-## 9. Test sending an OTP
-
-Open XIVLauncher and leave it on the login screen.
-
-In Windows XIV Authenticator, click **Send to XIVLauncher**.
-
-If the authenticator has not yet been unlocked in the current application process:
-
-1. Windows Hello will appear.
-2. Verify your identity.
-3. The vault will be unlocked.
-4. The current OTP will be sent to XIVLauncher.
-
-If XIVLauncher does not respond:
-
-- confirm OTP macro support is enabled;
-- restart XIVLauncher;
-- confirm XIVLauncher is running;
-- check the configured XIVLauncher executable path.
-
----
-
-## 10. Test one-click launch
-
-Close XIVLauncher completely.
-
-Click **Launch XIV**.
-
-Windows XIV Authenticator will:
-
-1. request Windows Hello if the vault is not already unlocked in the current process;
-2. start XIVLauncher;
-3. wait for XIVLauncher's local OTP listener;
-4. generate the current OTP;
-5. send the OTP to XIVLauncher.
-
-The application does not send the underlying authenticator secret to XIVLauncher.
-
----
-
-## 11. Desktop shortcuts
-
-The installer creates two application shortcuts.
-
-### XIV Authenticator
-
-Opens the normal desktop interface.
-
-Use this shortcut to:
-
-- import an authenticator;
-- generate/view the current OTP;
-- configure XIVLauncher;
-- send an OTP manually;
-- launch XIVLauncher;
-- access settings.
-
-### Launch XIV
-
-Runs automatic launch mode using:
-
-```text
-WindowsXIVAuthenticator.exe --launch
-```
-
-This mode:
-
-1. checks that the version 2 vault exists;
-2. requests Windows Hello;
-3. unlocks the local vault;
-4. starts XIVLauncher;
-5. waits for XIVLauncher's OTP listener;
-6. generates the current OTP;
-7. sends the OTP;
-8. exits.
-
----
-
-## 12. Command-line interface
-
-Windows XIV Authenticator 2.0 also installs:
-
-```text
-xiv-auth.exe
-```
-
-The current command is:
-
-```text
-xiv-auth code
-```
-
-Example:
-
-```powershell
-& "$env:LOCALAPPDATA\Programs\JSS Software\XIV Authenticator\xiv-auth.exe" code
-```
-
-On success:
-
-1. Windows Hello is requested.
-2. The vault is unlocked.
-3. A fresh OTP is generated.
-4. The terminal receives only the six-digit OTP.
-
-Example:
-
-```text
-391902
-```
-
-The CLI is primarily intended for launcher, provider, plugin, and local integration use.
-
-For the full CLI contract, exit codes, and integration examples, see `docs\CLI.md`.
-
----
-
-## 13. Version 1 upgrade
-
-Version 1 stored the authenticator using Windows DPAPI.
-
-Version 2 automatically migrates the old authenticator when:
-
-```text
-a version 1 authenticator exists
-AND
-a version 2 vault does not already exist
-```
-
-The migration process:
-
-1. reads the existing version 1 authenticator;
-2. decrypts it using the original DPAPI mechanism;
-3. creates the new version 2 vault;
-4. reads the new vault back;
-5. verifies the migrated secret matches the original;
-6. deletes the old version 1 authenticator file only after successful verification.
-
-After a successful migration, normal use continues through the version 2 vault.
-
----
-
-## 14. Where data is stored
-
-### Application files
-
-Default installation path:
-
-```text
-%LOCALAPPDATA%\Programs\JSS Software\XIV Authenticator
-```
-
-### Application data
-
-Stored under:
-
-```text
-%LOCALAPPDATA%\WindowsXIVAuthenticator
-```
-
-The main version 2 vault is:
-
-```text
-%LOCALAPPDATA%\WindowsXIVAuthenticator\vault.json
-```
-
-Do not manually edit `vault.json`.
-
-Do not assume that copying `vault.json` to another PC is a usable backup.
-
-The protected vault key depends on Windows cryptographic key material on the local system.
-
----
-
-## 15. Backup and recovery
-
-Keep another trusted authenticator copy where practical.
-
-For example:
-
-```text
-Phone authenticator
-+
-Windows XIV Authenticator
-```
-
-Both can generate the same OTP when they contain the same TOTP secret.
-
-This gives you an independent recovery route if:
-
-- Windows is reinstalled;
-- the PC fails;
-- the local platform key is lost;
-- the Windows vault becomes unavailable.
-
-Windows XIV Authenticator should not be treated as your only account-recovery mechanism.
-
----
-
-## 16. Security notes
-
-Authenticator secrets and QR codes should be treated like passwords.
-
-Do not:
-
-- upload authenticator QR codes to public services;
-- post QR screenshots in Discord or forums;
-- commit QR images or secrets to GitHub;
-- retain unnecessary export screenshots;
-- manually edit the vault;
-- log OTP values generated through the CLI.
-
-Windows XIV Authenticator protects secrets at rest and adds a Windows Hello application gate.
-
-It is not intended to defend against arbitrary malware already running with the same privileges as your Windows account.
-
-For full details, see `docs\SECURITY.md`.
-
----
-
-# Troubleshooting
-
-## Windows Hello does not appear
-
-Windows Hello must be available for the current Windows user.
-
-Check **Windows Settings → Accounts → Sign-in options** and confirm a supported Windows Hello method is configured.
-
-## Windows Hello verification was cancelled or failed
-
-Retry the action and complete the Windows Hello prompt.
-
-If the prompt repeatedly fails, verify Windows Hello works elsewhere in Windows.
-
-## The OTP does not match my phone
-
-Check that:
-
-- the same authenticator account was imported;
-- Windows date and time are correct;
-- automatic time synchronisation is enabled;
-- your phone time is also correct.
-
-TOTP depends on accurate time.
-
-## XIVLauncher says the OTP was not received
-
-Check that:
-
-- XIVLauncher is running;
-- **Enable XL Authenticator app/OTP macro support** is enabled;
-- XIVLauncher was restarted after enabling the setting;
-- the application is configured with the correct XIVLauncher executable.
-
-## XIVLauncher cannot be found
-
-Open **Settings**, click **Browse...**, and select `XIVLauncher.exe`.
-
-## `xiv-auth.exe` cannot be found
-
-The CLI is installed alongside the desktop application.
-
-Default path:
-
-```text
-%LOCALAPPDATA%\Programs\JSS Software\XIV Authenticator\xiv-auth.exe
-```
-
-## The CLI says no authenticator is configured
-
-Open the desktop application and import an authenticator first.
-
-The CLI uses the same local version 2 vault as the desktop application.
-
-## I changed Windows user accounts or PCs
-
-The version 2 vault depends on Windows cryptographic key material on the original system/user environment.
-
-Copying `vault.json` alone is not intended to make the authenticator portable.
-
-Import the authenticator again under the new Windows environment.
-
-## I uninstalled the application
-
-The installer is designed not to intentionally remove:
-
-```text
-%LOCALAPPDATA%\WindowsXIVAuthenticator
-```
-
-so the vault can survive reinstall/upgrade operations.
-
-If you are permanently removing the application and want to remove the local authenticator data as well, delete that directory only after ensuring you still have another working authenticator or recovery method.
-
----
-
-## More information
-
-Security architecture:
-
-```text
-docs\SECURITY.md
-```
-
-CLI integration:
-
-```text
-docs\CLI.md
-```
-
-Official releases:
-
-```text
-https://github.com/JoeSparkx-Software/WindowsXIV-Authenticator/releases
-```
-
-Project repository:
-
-```text
-https://github.com/JoeSparkx-Software/WindowsXIV-Authenticator
-```
+Use a synthetic test secret, never your actual production secret in automated tests. TPM emulator tests are intentionally ignored by default and require an isolated software TPM.
