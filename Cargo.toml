@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+
+members = [
+    "crates/xiv-auth-core",
+    "crates/xiv-auth-cli",
+    "crates/xiv-auth-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["JSS Software"]
+repository = "https://github.com/JoeSparkx-Software/LinuxXIV-Authenticator"

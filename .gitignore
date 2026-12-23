@@ -27,3 +27,12 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 .github/instructions/aikido_rules.instructions.md
+
+# Rust build artefacts
+/target/
+
+# Release packages
+/dist/
+*.deb
+*.rpm
+*.AppImage
