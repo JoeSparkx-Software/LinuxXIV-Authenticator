@@ -13,3 +13,6 @@ zeroize = "1"
 [[bin]]
 name = "xiv-auth"
 path = "src/main.rs"
+
+[features]
+tpm = ["xiv-auth-core/tss-esapi"]

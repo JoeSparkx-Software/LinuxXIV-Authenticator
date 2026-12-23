@@ -283,7 +283,7 @@ fn derive_authorization(
     crate::password_protector::derive_key(passphrase, &domain_salt)
 }
 
-fn protect_passphrase_at(
+pub(crate) fn protect_passphrase_at(
     tcti: TctiNameConf,
     key: &VaultKey,
     passphrase: &str,
@@ -307,7 +307,7 @@ fn protect_passphrase_at(
     })
 }
 
-fn unprotect_passphrase_at(
+pub(crate) fn unprotect_passphrase_at(
     tcti: TctiNameConf,
     protected: &TpmPassphraseProtectedKey,
     passphrase: &str,

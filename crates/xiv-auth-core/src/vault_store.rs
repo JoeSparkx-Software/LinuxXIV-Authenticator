@@ -14,6 +14,9 @@ use crate::{
     vault_crypto::{self, EncryptedPayload},
 };
 
+#[cfg(feature = "tss-esapi")]
+use crate::tpm_protector::{self, TpmPassphraseProtectedKey};
+
 const VAULT_VERSION: u32 = 1;
 const MAX_VAULT_SIZE: u64 = 65_536;
 const MAX_SECRET_SIZE: usize = 1024;
@@ -23,6 +26,8 @@ const SECRET_CONTEXT: &[u8] = b"xiv-auth:vault:secret:v1";
 #[serde(tag = "mode", content = "data", rename_all = "snake_case")]
 enum KeyProtection {
     Password(PasswordProtectedKey),
+    #[cfg(feature = "tss-esapi")]
+    Tpm(TpmPassphraseProtectedKey),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,7 +54,52 @@ fn check_directory(path: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultProtectionMode {
+    Password,
+    Tpm,
+}
+
 impl AuthenticatorVault {
+    pub fn protection_mode(&self) -> VaultProtectionMode {
+        match &self.protection {
+            KeyProtection::Password(_) => VaultProtectionMode::Password,
+            #[cfg(feature = "tss-esapi")]
+            KeyProtection::Tpm(_) => VaultProtectionMode::Tpm,
+        }
+    }
+
+    #[cfg(feature = "tss-esapi")]
+    pub fn create_tpm(secret: &str, passphrase: &str) -> Result<Self, String> {
+        Self::create_tpm_using(secret, passphrase, tpm_protector::protect_with_passphrase)
+    }
+
+    #[cfg(feature = "tss-esapi")]
+    fn create_tpm_using(
+        secret: &str,
+        passphrase: &str,
+        protect: impl FnOnce(&vault_crypto::VaultKey, &str) -> Result<TpmPassphraseProtectedKey, String>,
+    ) -> Result<Self, String> {
+        if secret.len() > MAX_SECRET_SIZE {
+            return Err("Authenticator secret is too large.".into());
+        }
+
+        totp::generate_at(secret, 0)?;
+
+        let vault_key = vault_crypto::generate_key()?;
+
+        let encrypted_secret =
+            vault_crypto::encrypt(&vault_key, secret.as_bytes(), SECRET_CONTEXT)?;
+
+        let protected_key = protect(&vault_key, passphrase)?;
+
+        Ok(Self {
+            version: VAULT_VERSION,
+            protection: KeyProtection::Tpm(protected_key),
+            secret: encrypted_secret,
+        })
+    }
+
     pub fn create_password(secret: &str, password: &str) -> Result<Self, &'static str> {
         if secret.len() > MAX_SECRET_SIZE {
             return Err("Authenticator secret is too large.");
@@ -83,25 +133,29 @@ impl AuthenticatorVault {
         Ok(())
     }
 
-    fn decrypt_secret(&self, password: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    fn decrypt_secret(&self, password: &str) -> Result<Zeroizing<Vec<u8>>, String> {
         self.validate()?;
 
         let vault_key = match &self.protection {
             KeyProtection::Password(protected_key) => {
                 password_protector::unprotect(protected_key, password)?
             }
+            #[cfg(feature = "tss-esapi")]
+            KeyProtection::Tpm(protected_key) => {
+                tpm_protector::unprotect_with_passphrase(protected_key, password)?
+            }
         };
 
-        vault_crypto::decrypt(&vault_key, &self.secret, SECRET_CONTEXT)
+        vault_crypto::decrypt(&vault_key, &self.secret, SECRET_CONTEXT).map_err(str::to_owned)
     }
 
-    pub fn generate_otp(&self, password: &str) -> Result<OtpCode, &'static str> {
+    pub fn generate_otp(&self, password: &str) -> Result<OtpCode, String> {
         let secret = self.decrypt_secret(password)?;
 
         let secret_text =
             std::str::from_utf8(secret.as_slice()).map_err(|_| "Invalid authenticator secret.")?;
 
-        totp::generate(secret_text)
+        totp::generate(secret_text).map_err(str::to_owned)
     }
 
     pub fn save_new(&self, path: &Path) -> Result<(), &'static str> {
@@ -267,5 +321,70 @@ mod tests {
     #[test]
     fn rejects_invalid_secret() {
         assert!(AuthenticatorVault::create_password("INVALID!SECRET", TEST_PASSWORD,).is_err());
+    }
+}
+
+#[cfg(all(test, feature = "tss-esapi"))]
+mod tpm_tests {
+    use super::*;
+    use tss_esapi::tcti_ldr::TctiNameConf;
+
+    const TEST_SECRET: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+    const TEST_PASSWORD: &str = "synthetic vault test passphrase";
+
+    fn emulator() -> TctiNameConf {
+        "swtpm:host=127.0.0.1,port=23210".parse().unwrap()
+    }
+
+    #[test]
+    #[ignore = "Requires the isolated software TPM"]
+    fn tpm_vault_round_trip() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("vault").join("vault.json");
+
+        let vault =
+            AuthenticatorVault::create_tpm_using(TEST_SECRET, TEST_PASSWORD, |key, password| {
+                tpm_protector::protect_passphrase_at(emulator(), key, password)
+            })
+            .unwrap();
+
+        assert_eq!(vault.protection_mode(), VaultProtectionMode::Tpm);
+
+        vault.save_new(&path).unwrap();
+
+        let stored = fs::read_to_string(&path).unwrap();
+
+        assert!(!stored.contains(TEST_SECRET));
+        assert!(!stored.contains(TEST_PASSWORD));
+
+        let loaded = AuthenticatorVault::load(&path).unwrap();
+
+        assert_eq!(loaded.protection_mode(), VaultProtectionMode::Tpm);
+
+        let KeyProtection::Tpm(protected) = &loaded.protection else {
+            panic!("Expected TPM protection.");
+        };
+
+        let recovered_key =
+            tpm_protector::unprotect_passphrase_at(emulator(), protected, TEST_PASSWORD).unwrap();
+
+        let secret = vault_crypto::decrypt(&recovered_key, &loaded.secret, SECRET_CONTEXT).unwrap();
+
+        assert_eq!(secret.as_slice(), TEST_SECRET.as_bytes());
+
+        let secret_text = std::str::from_utf8(secret.as_slice()).unwrap();
+
+        let otp = totp::generate_at(secret_text, 59).unwrap();
+
+        assert_eq!(otp.code, "287082");
+
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        println!("TPM vault successfully saved, loaded and decrypted.");
+        println!("OTP generation verified.");
     }
 }
