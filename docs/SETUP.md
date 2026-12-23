@@ -4,7 +4,9 @@ This guide covers the Rust/Iced Linux application. It is not an installation gui
 
 ## Installation
 
-Download a compatible package from [GitHub Releases](https://github.com/JoeSparkx-Software/LinuxXIV-Authenticator/releases) when one is published. Development packages may be available from the project's GitHub Actions runs.
+For Debian, Ubuntu and Pop!_OS, the recommended method is the [signed APT repository](https://joesparkx-software.github.io/LinuxXIV-Authenticator-APT/). Follow the [README installation guide](../README.md#installation) for fingerprint verification, setup and updates.
+
+For manual installation, download a compatible package and signed checksum manifest from [GitHub Releases](https://github.com/JoeSparkx-Software/LinuxXIV-Authenticator/releases). Verify the signature and package checksum as described in the README before installing.
 
 Install the downloaded package from the directory containing it:
 
@@ -113,7 +115,7 @@ The application honours `XDG_DATA_HOME` and `XDG_CONFIG_HOME`. The CLI's `xiv-au
 
 The application checks GitHub Releases for newer compatible versions on startup. Open **About → Check for updates** to check manually and **View releases** to visit the download page.
 
-Updates are not installed by the application. Install an updated compatible package with your package manager. A dedicated signed APT repository is planned; do not add unverified repository keys or sources.
+Updates are not installed by the application. If you installed from the signed APT repository, use `sudo apt update` followed by `sudo apt install --only-upgrade linux-xiv-authenticator`, or your normal system update tool. For manually downloaded packages, verify each new release before installation. See the [APT guide](https://joesparkx-software.github.io/LinuxXIV-Authenticator-APT/).
 
 ## Building from source
 

@@ -81,7 +81,7 @@ The vault is designed principally to protect stored secrets from casual disclosu
 
 Use a trusted operating system, keep it updated, use screen locking and disk encryption where appropriate, and obtain software from a trusted source. Do not use the application as your only route into your Square Enix account.
 
-The CI pipeline currently builds and tests Debian and RPM packages and produces SHA256 checksums. A checksum alone does not authenticate a publisher. Automatic release signing and signed APT publication are not claimed to be operational until their release workflows and published verification instructions are available.
+The CI pipeline builds and tests Debian and RPM packages. A manually dispatched release workflow requires approval for its protected signing environment, verifies the original build checksums, signs the RPM and signs a final SHA256 manifest covering both packages. The primary private key is not imported into CI; a dedicated signing subkey is used. The APT repository publishes signed Release metadata and a repository-specific public certificate. Verify downloaded packages and the public key fingerprint using the [README installation guide](../README.md#installation). A checksum without a trusted signature does not authenticate a publisher.
 
 ## Testing and reporting
 
