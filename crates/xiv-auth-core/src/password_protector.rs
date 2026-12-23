@@ -20,7 +20,7 @@ pub struct PasswordProtectedKey {
     pub wrapped_key: EncryptedPayload,
 }
 
-fn derive_key(password: &str, salt: &[u8; SALT_SIZE]) -> Result<VaultKey, &'static str> {
+pub(crate) fn derive_key(password: &str, salt: &[u8]) -> Result<VaultKey, &'static str> {
     if password.is_empty() {
         return Err("Password cannot be empty.");
     }
