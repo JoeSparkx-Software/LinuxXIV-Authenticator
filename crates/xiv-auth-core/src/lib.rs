@@ -14,3 +14,5 @@ pub mod otp_import;
 pub mod google_import;
 
 pub mod qr_import;
+
+pub mod xiv_launcher;

@@ -14,6 +14,7 @@ use xiv_auth_core::qr_import::import_image;
 use xiv_auth_core::vault_store::{
     AuthenticatorVault, UnlockedVault, VaultProtectionMode, default_vault_path,
 };
+use xiv_auth_core::xiv_launcher::DeliveryStatus;
 use zeroize::Zeroizing;
 
 const SESSION_TIMEOUT: Duration = Duration::from_secs(300);
@@ -31,6 +32,8 @@ struct App {
     unlocked_at: Option<Instant>,
     code: String,
     remaining: u64,
+    launch_pending_until: Option<Instant>,
+    launch_poll_after: Instant,
 }
 
 #[derive(Clone)]
@@ -48,6 +51,10 @@ enum Message {
     Unlock,
     UnlockFinished(Result<Arc<UnlockedVault>, String>),
     CopyOtp,
+    SendToLauncher,
+    SendFinished(Result<DeliveryStatus, String>),
+    LaunchAndSend,
+    LaunchFinished(Result<(), String>),
     Lock,
     Tick,
 }
@@ -69,6 +76,10 @@ impl fmt::Debug for Message {
             Self::Unlock => "Unlock",
             Self::UnlockFinished(_) => "UnlockFinished",
             Self::CopyOtp => "CopyOtp",
+            Self::SendToLauncher => "SendToLauncher",
+            Self::SendFinished(_) => "SendFinished",
+            Self::LaunchAndSend => "LaunchAndSend",
+            Self::LaunchFinished(_) => "LaunchFinished",
             Self::Lock => "Lock",
             Self::Tick => "Tick",
         })
@@ -90,6 +101,8 @@ impl App {
             unlocked_at: None,
             code: "------".into(),
             remaining: 0,
+            launch_pending_until: None,
+            launch_poll_after: Instant::now(),
         };
 
         app.reload();
@@ -136,6 +149,7 @@ impl App {
     }
 
     fn lock(&mut self) {
+        self.launch_pending_until = None;
         self.unlocked = None;
         self.unlocked_at = None;
         self.passphrase = Zeroizing::new(String::new());
@@ -379,6 +393,115 @@ impl App {
                 }
             }
 
+            Message::LaunchAndSend => {
+                if self.busy || self.unlocked.is_none() || self.launch_pending_until.is_some() {
+                    return Task::none();
+                }
+
+                if self
+                    .unlocked_at
+                    .is_some_and(|started| started.elapsed() >= SESSION_TIMEOUT)
+                {
+                    self.lock();
+                    return Task::none();
+                }
+
+                self.busy = true;
+                self.launch_pending_until = Some(Instant::now() + Duration::from_secs(90));
+
+                self.status = "Starting XIVLauncher...".into();
+
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(|| {
+                            xiv_auth_core::xiv_launcher::launch().map_err(str::to_owned)
+                        })
+                        .await
+                        .map_err(|_| "Launcher task failed.".to_owned())?
+                    },
+                    Message::LaunchFinished,
+                );
+            }
+
+            Message::LaunchFinished(result) => {
+                self.busy = false;
+
+                if self.unlocked.is_some() && self.launch_pending_until.is_some() {
+                    match result {
+                        Ok(()) => {
+                            self.status = "Waiting for XIVLauncher login...".into();
+                            self.launch_poll_after = Instant::now();
+                        }
+                        Err(error) => {
+                            self.launch_pending_until = None;
+                            self.status = error;
+                        }
+                    }
+                }
+            }
+
+            Message::SendToLauncher => {
+                if self.busy || self.unlocked.is_none() {
+                    return Task::none();
+                }
+
+                if self
+                    .unlocked_at
+                    .is_some_and(|started| started.elapsed() >= SESSION_TIMEOUT)
+                {
+                    self.lock();
+                    return Task::none();
+                }
+
+                self.refresh_otp();
+
+                if self.remaining < 5 {
+                    self.status = "Wait for the next OTP before sending.".into();
+                    return Task::none();
+                }
+
+                let otp = Zeroizing::new(self.code.clone());
+
+                self.busy = true;
+                self.status = "Sending OTP to XIVLauncher...".into();
+
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            xiv_auth_core::xiv_launcher::try_send_otp(otp.as_str())
+                                .map_err(str::to_owned)
+                        })
+                        .await
+                        .map_err(|_| "OTP transmission task failed.".to_owned())?
+                    },
+                    Message::SendFinished,
+                );
+            }
+
+            Message::SendFinished(result) => {
+                self.busy = false;
+
+                if self.unlocked.is_some() {
+                    match result {
+                        Ok(DeliveryStatus::Sent) => {
+                            self.launch_pending_until = None;
+                            self.status = "OTP sent to XIVLauncher.".into();
+                        }
+                        Ok(DeliveryStatus::NotReady) => {
+                            self.status = if self.launch_pending_until.is_some() {
+                                "Waiting for XIVLauncher login...".into()
+                            } else {
+                                "XIVLauncher is not waiting for an OTP.".into()
+                            };
+                        }
+                        Err(error) => {
+                            self.launch_pending_until = None;
+                            self.status = error;
+                        }
+                    }
+                }
+            }
+
             Message::CopyOtp => {
                 if self
                     .unlocked_at
@@ -410,6 +533,20 @@ impl App {
                     self.lock();
                 } else {
                     self.refresh_otp();
+
+                    if let Some(deadline) = self.launch_pending_until {
+                        if Instant::now() >= deadline {
+                            self.launch_pending_until = None;
+                            self.status = "Automatic OTP request timed out.".into();
+                        } else if !self.busy
+                            && self.remaining >= 5
+                            && Instant::now() >= self.launch_poll_after
+                        {
+                            self.launch_poll_after = Instant::now() + Duration::from_secs(1);
+
+                            return self.update(Message::SendToLauncher);
+                        }
+                    }
                 }
             }
         }
@@ -440,6 +577,8 @@ impl App {
                 .push(progress_bar(0.0..=30.0, self.remaining as f32))
                 .push(text(format!("{} seconds remaining", self.remaining)))
                 .push(button("Copy OTP").on_press(Message::CopyOtp))
+                .push(button("Send to XIVLauncher").on_press(Message::SendToLauncher))
+                .push(button("Launch XIV & Send OTP").on_press(Message::LaunchAndSend))
                 .push(button("Lock").on_press(Message::Lock));
         } else if self.busy {
             content = content.push(text("Please wait..."));
