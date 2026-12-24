@@ -6,6 +6,8 @@ A free, open-source desktop authenticator for Final Fantasy XIV, developed by **
 
 Generate your one-time password (OTP) locally, copy it to the clipboard or send it directly to XIVLauncher. Keep your existing phone authenticator as a backup.
 
+[Project website](https://joesparkx-software.github.io/linux-xiv-authenticator/) · **Using Windows?** [Windows XIV Authenticator](https://github.com/JoeSparkx-Software/WindowsXIV-Authenticator) ([Windows project website](https://joesparkx-software.github.io/windows-xiv-authenticator/))
+
 ## Features
 
 - Six-digit TOTP codes with a live 30-second countdown.
@@ -156,4 +158,3 @@ This is an independent community project, not affiliated with Square Enix or the
 
 [Project website](https://joesparkx-software.github.io/linux-xiv-authenticator/) · [JSS Software](https://joesparkx-software.github.io/) · [GitHub](https://github.com/JoeSparkx-Software/LinuxXIV-Authenticator) · [Support on Ko-fi](https://ko-fi.com/joesparkx)
 
-Looking for the Windows version? See [Windows XIV Authenticator](https://github.com/JoeSparkx-Software/WindowsXIV-Authenticator).
