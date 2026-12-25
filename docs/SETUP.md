@@ -98,7 +98,22 @@ id
 tpm2_getcap -T device:/dev/tpmrm0 properties-fixed
 ```
 
-The last command requires the distribution's `tpm2-tools` package. A permission-denied error is not proof of a missing TPM. Consult your distribution or system administrator for an appropriate access policy. Do not make the device world-writable, run the GUI as root, clear the TPM or change its hierarchy configuration for this application. If you cannot use TPM protection, select the passphrase-only option during initial setup.
+The last command requires the distribution's `tpm2-tools` package. A permission-denied error is not proof of a missing TPM. The GUI hides TPM protection choices when the hardware is inaccessible or locked and offers a **Recheck TPM** button. A locked TPM vault remains available for reset but cannot be unlocked until access is restored.
+
+### Optional persistent TPM access
+
+On distributions where `/dev/tpmrm0` is owned by the `tss` group (including the tested Pop!_OS setup), the system administrator can explicitly grant access to a designated user. Verify the device ownership above and that the group exists with `getent group tss`. If appropriate for your system:
+
+```bash
+sudo usermod -aG tss "$(id -un)"
+```
+
+Sign out of all sessions and back in (or reboot), then repeat the access check without sudo. This grants the user ongoing TPM access shared with other processes running as that user, not an application-specific permission. It is optional and never performed automatically by the installer. See [upstream TPM2-TSS guidance](https://github.com/tpm2-software/tpm2-tss/blob/master/INSTALL.md). Consult your distribution or system administrator if the ownership or group differs.
+
+To revoke the membership you added, use `sudo gpasswd -d "$(id -un)" tss` and sign out again.
+Do not make the device world-writable, run the GUI as root, clear the TPM or change its hierarchy configuration for this application. If you cannot use TPM protection, select the passphrase-only option during initial setup.
+
+Check lockout status with `sudo tpm2_getcap -T device:/dev/tpmrm0 properties-variable` if normal access is unavailable, or omit sudo if you have access. Inspect `inLockout` and `TPM2_PT_LOCKOUT_COUNTER`. This is a read-only check. Do not clear the TPM or change its lockout settings.
 
 TPM-protected vaults depend on the original hardware and correct credential. Repeated wrong credentials can trigger the TPM's shared dictionary-attack lockout. Do not repeatedly guess or reset the TPM to recover a vault. See [Security](SECURITY.md).
 

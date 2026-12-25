@@ -61,6 +61,8 @@ struct App {
     vault_present: bool,
     reset_confirmation: String,
     vault_uses_pin: bool,
+    vault_uses_tpm: bool,
+    tpm_problem: Option<&'static str>,
     can_create: bool,
     setup_secret: Zeroizing<String>,
     imported_accounts: Vec<Arc<ImportedAccount>>,
@@ -172,6 +174,8 @@ impl App {
             vault_present: false,
             reset_confirmation: String::new(),
             vault_uses_pin: false,
+            vault_uses_tpm: false,
+            tpm_problem: None,
             can_create: false,
             setup_secret: Zeroizing::new(String::new()),
             imported_accounts: Vec::new(),
@@ -191,10 +195,29 @@ impl App {
         app
     }
 
+    fn check_tpm(&mut self) {
+        #[cfg(feature = "tpm")]
+        {
+            self.tpm_problem = xiv_auth_core::tpm::probe_hardware().err();
+        }
+        #[cfg(not(feature = "tpm"))]
+        {
+            self.tpm_problem = Some("This build does not include TPM support.");
+        }
+
+        if self.tpm_problem.is_some() && self.setup_protection != SetupProtection::Password {
+            self.setup_protection = SetupProtection::Password;
+            self.passphrase = Zeroizing::new(String::new());
+            self.confirmation = Zeroizing::new(String::new());
+        }
+    }
+
     fn reload(&mut self) {
         self.has_vault = false;
         self.vault_present = false;
         self.vault_uses_pin = false;
+        self.vault_uses_tpm = false;
+        self.tpm_problem = None;
         self.can_create = false;
 
         let path = match default_vault_path() {
@@ -208,6 +231,7 @@ impl App {
         match path.try_exists() {
             Ok(false) => {
                 self.can_create = true;
+                self.check_tpm();
                 self.status = "No authenticator configured.".into();
                 return;
             }
@@ -222,6 +246,10 @@ impl App {
             Ok(vault) => {
                 self.has_vault = true;
                 self.vault_uses_pin = vault.uses_pin();
+                self.vault_uses_tpm = vault.protection_mode() == VaultProtectionMode::Tpm;
+                if self.vault_uses_tpm {
+                    self.check_tpm();
+                }
 
                 self.status = match vault.protection_mode() {
                     VaultProtectionMode::Password => "Password-protected vault locked.".into(),
@@ -483,6 +511,10 @@ impl App {
             }
 
             Message::ProtectionChanged(protection) => {
+                if protection != SetupProtection::Password && self.tpm_problem.is_some() {
+                    return Task::none();
+                }
+
                 self.setup_protection = protection;
                 self.passphrase = Zeroizing::new(String::new());
                 self.confirmation = Zeroizing::new(String::new());
@@ -518,8 +550,8 @@ impl App {
                     return Task::none();
                 }
 
-                if tpm && !cfg!(feature = "tpm") {
-                    self.status = "TPM support is unavailable.".into();
+                if tpm && let Some(problem) = self.tpm_problem {
+                    self.status = problem.into();
                     return Task::none();
                 }
 
@@ -595,6 +627,11 @@ impl App {
                     return Task::none();
                 }
 
+                if self.vault_uses_tpm && let Some(problem) = self.tpm_problem {
+                    self.status = problem.into();
+                    return Task::none();
+                }
+
                 self.busy = true;
                 self.status = "Unlocking vault...".into();
 
@@ -627,7 +664,12 @@ impl App {
 
                         self.refresh_otp();
                     }
-                    Err(error) => self.status = error,
+                    Err(error) => {
+                        if self.vault_uses_tpm {
+                            self.check_tpm();
+                        }
+                        self.status = error;
+                    }
                 }
             }
 

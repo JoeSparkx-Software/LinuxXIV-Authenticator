@@ -1,3 +1,5 @@
+use std::{fs::OpenOptions, io::ErrorKind};
+
 use tss_esapi::{Context, constants::property_tag::PropertyTag, tcti_ldr::TctiNameConf};
 
 #[derive(Debug)]
@@ -28,6 +30,17 @@ fn probe(tcti: TctiNameConf) -> Result<TpmInfo, &'static str> {
         .map_err(|_| "Unable to identify TPM revision.")?
         .ok_or("TPM revision unavailable.")?;
 
+    let permanent = context
+        .get_tpm_property(PropertyTag::Permanent)
+        .map_err(|_| "Unable to check TPM lockout status.")?
+        .ok_or("TPM lockout status unavailable.")?;
+
+    if is_locked_out(permanent) {
+        return Err(
+            "TPM is locked after failed authentication attempts. Wait for recovery or consult your administrator.",
+        );
+    }
+
     Ok(TpmInfo {
         manufacturer: String::from_utf8_lossy(&manufacturer.to_be_bytes())
             .trim_end_matches('\0')
@@ -37,7 +50,31 @@ fn probe(tcti: TctiNameConf) -> Result<TpmInfo, &'static str> {
     })
 }
 
+// TPMA_PERMANENT.inLockout is bit 9 (TPM 2.0 Library, Part 2).
+fn is_locked_out(permanent: u32) -> bool {
+    permanent & (1 << 9) != 0
+}
+
+fn device_error(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::NotFound => "TPM device /dev/tpmrm0 is unavailable.",
+        ErrorKind::PermissionDenied => {
+            "TPM access denied. Ask your administrator to enable TPM access (see setup guide), then sign in again."
+        }
+        _ => "Unable to open TPM device /dev/tpmrm0.",
+    }
+}
+
 pub fn probe_hardware() -> Result<TpmInfo, &'static str> {
+    // Check OS access before TSS can turn the underlying error into an opaque code.
+    drop(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tpmrm0")
+            .map_err(|error| device_error(error.kind()))?,
+    );
+
     let tcti = "device:/dev/tpmrm0"
         .parse::<TctiNameConf>()
         .map_err(|_| "Invalid TPM device configuration.")?;
@@ -48,6 +85,19 @@ pub fn probe_hardware() -> Result<TpmInfo, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifies_lockout_flag() {
+        assert!(!is_locked_out(1 << 2)); // lockoutAuthSet alone is not lockout
+        assert!(is_locked_out(1 << 9));
+        assert!(is_locked_out((1 << 2) | (1 << 9)));
+    }
+
+    #[test]
+    fn distinguishes_missing_device_and_permissions() {
+        assert!(device_error(ErrorKind::NotFound).contains("unavailable"));
+        assert!(device_error(ErrorKind::PermissionDenied).contains("access denied"));
+    }
 
     #[test]
     #[ignore = "Requires the isolated software TPM"]

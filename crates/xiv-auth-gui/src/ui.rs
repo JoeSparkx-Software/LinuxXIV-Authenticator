@@ -106,7 +106,7 @@ pub(super) fn view(app: &App) -> Element<'_, Message> {
             .push(scrollable(accounts).height(Length::Fixed(240.0)))
             .push(button("Cancel").on_press(Message::CancelQrSelection));
     } else if app.can_create {
-        let options: &[SetupProtection] = if cfg!(feature = "tpm") {
+        let options: &[SetupProtection] = if app.tpm_problem.is_none() {
             &[
                 SetupProtection::Password,
                 SetupProtection::TpmPassphrase,
@@ -174,6 +174,23 @@ pub(super) fn view(app: &App) -> Element<'_, Message> {
                     .on_press(Message::Create(app.setup_protection)),
             )
             .push(text("Keep your phone authenticator as a backup.").size(12));
+
+        if let Some(problem) = app.tpm_problem {
+            content = content
+                .push(text(problem).size(12))
+                .push(
+                    button("Recheck TPM")
+                        .style(button::secondary)
+                        .on_press(Message::Refresh),
+                );
+        }
+    } else if app.has_vault
+        && app.vault_uses_tpm
+        && let Some(problem) = app.tpm_problem
+    {
+        content = content
+            .push(text(problem).size(14))
+            .push(button("Recheck TPM").on_press(Message::Refresh));
     } else if app.has_vault {
         content = content
             .push(

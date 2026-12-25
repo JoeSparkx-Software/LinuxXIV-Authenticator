@@ -25,6 +25,13 @@ use crate::vault_crypto::{KEY_SIZE, VaultKey};
 const PROTECTION_VERSION: u8 = 1;
 const HARDWARE_TCTI: &str = "device:/dev/tpmrm0";
 
+fn hardware_tcti() -> Result<TctiNameConf, String> {
+    crate::tpm::probe_hardware()?;
+    HARDWARE_TCTI
+        .parse::<TctiNameConf>()
+        .map_err(|_| "Invalid TPM device configuration.".into())
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TpmProtectedKey {
@@ -135,7 +142,11 @@ fn unseal_at(
     }
 
     let recovered = unseal_data(tcti, protected, authorization)
-        .map_err(|error| format!("TPM key recovery failed: {error}"))?;
+        .map_err(|error| {
+            format!(
+                "TPM key recovery failed. Check your credential and original TPM; avoid repeated attempts. ({error})"
+            )
+        })?;
 
     if recovered.value().len() != KEY_SIZE {
         return Err("Invalid recovered vault key length.".into());
@@ -183,9 +194,7 @@ fn unseal_data(
 }
 
 pub fn protect(key: &VaultKey, authorization: &[u8; 32]) -> Result<TpmProtectedKey, String> {
-    let tcti = HARDWARE_TCTI
-        .parse::<TctiNameConf>()
-        .map_err(|error| error.to_string())?;
+    let tcti = hardware_tcti()?;
 
     seal_at(tcti, key, authorization).map_err(|error| error.to_string())
 }
@@ -194,9 +203,7 @@ pub fn unprotect(
     protected: &TpmProtectedKey,
     authorization: &[u8; 32],
 ) -> Result<VaultKey, String> {
-    let tcti = HARDWARE_TCTI
-        .parse::<TctiNameConf>()
-        .map_err(|error| error.to_string())?;
+    let tcti = hardware_tcti()?;
 
     unseal_at(tcti, protected, authorization)
 }
@@ -325,9 +332,7 @@ pub fn protect_with_passphrase(
     key: &VaultKey,
     passphrase: &str,
 ) -> Result<TpmPassphraseProtectedKey, String> {
-    let tcti = HARDWARE_TCTI
-        .parse::<TctiNameConf>()
-        .map_err(|error| error.to_string())?;
+    let tcti = hardware_tcti()?;
 
     protect_passphrase_at(tcti, key, passphrase)
 }
@@ -336,9 +341,7 @@ pub fn unprotect_with_passphrase(
     protected: &TpmPassphraseProtectedKey,
     passphrase: &str,
 ) -> Result<VaultKey, String> {
-    let tcti = HARDWARE_TCTI
-        .parse::<TctiNameConf>()
-        .map_err(|error| error.to_string())?;
+    let tcti = hardware_tcti()?;
 
     unprotect_passphrase_at(tcti, protected, passphrase)
 }
@@ -409,9 +412,7 @@ pub(crate) fn unprotect_pin_at(
 }
 
 pub fn protect_with_pin(key: &VaultKey, pin: &str) -> Result<TpmPassphraseProtectedKey, String> {
-    let tcti = HARDWARE_TCTI
-        .parse::<TctiNameConf>()
-        .map_err(|error| error.to_string())?;
+    let tcti = hardware_tcti()?;
 
     protect_pin_at(tcti, key, pin)
 }
@@ -420,9 +421,7 @@ pub fn unprotect_with_pin(
     protected: &TpmPassphraseProtectedKey,
     pin: &str,
 ) -> Result<VaultKey, String> {
-    let tcti = HARDWARE_TCTI
-        .parse::<TctiNameConf>()
-        .map_err(|error| error.to_string())?;
+    let tcti = hardware_tcti()?;
 
     unprotect_pin_at(tcti, protected, pin)
 }
