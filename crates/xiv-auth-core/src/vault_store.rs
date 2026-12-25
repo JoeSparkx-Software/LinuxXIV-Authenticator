@@ -364,6 +364,52 @@ mod tests {
     }
 
     #[test]
+    fn can_reset_vault_without_credential_and_create_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("vault").join("vault.json");
+        let vault = AuthenticatorVault::create_password(TEST_SECRET, TEST_PASSWORD).unwrap();
+        vault.save_new(&path).unwrap();
+
+        let loaded = AuthenticatorVault::load(&path).unwrap();
+        assert!(loaded.unlock("incorrect password").is_err());
+
+        AuthenticatorVault::delete_saved(&path).unwrap();
+        assert!(!path.exists());
+
+        vault.save_new(&path).unwrap();
+        assert!(AuthenticatorVault::load(&path).is_ok());
+    }
+
+    #[test]
+    fn can_reset_corrupted_vault() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("vault").join("vault.json");
+        let vault = AuthenticatorVault::create_password(TEST_SECRET, TEST_PASSWORD).unwrap();
+        vault.save_new(&path).unwrap();
+
+        fs::write(&path, b"invalid vault data").unwrap();
+        assert!(AuthenticatorVault::load(&path).is_err());
+
+        AuthenticatorVault::delete_saved(&path).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn reset_refuses_symlink() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("vault").join("vault.json");
+        let vault = AuthenticatorVault::create_password(TEST_SECRET, TEST_PASSWORD).unwrap();
+        vault.save_new(&path).unwrap();
+
+        let target = path.with_file_name("other.json");
+        fs::rename(&path, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+
+        assert!(AuthenticatorVault::delete_saved(&path).is_err());
+        assert!(target.exists());
+    }
+
+    #[test]
     fn rejects_invalid_vault_version() {
         let mut vault = AuthenticatorVault::create_password(TEST_SECRET, TEST_PASSWORD).unwrap();
 

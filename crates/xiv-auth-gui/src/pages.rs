@@ -1,6 +1,6 @@
 use iced::{
     Alignment, Element, Length,
-    widget::{button, column, image, pick_list, row, text},
+    widget::{button, column, image, pick_list, row, text, text_input},
 };
 
 use super::{
@@ -54,18 +54,18 @@ pub(super) fn settings(app: &App) -> Element<'_, Message> {
     .spacing(14)
     .width(Length::Fill);
 
-    let delete_button = button("Delete authenticator")
-        .style(button::danger)
-        .width(Length::Fill)
-        .padding(10);
-
-    if app.unlocked.is_some() {
-        content = content.push(delete_button.on_press(Message::Navigate(Page::ConfirmDelete)));
-    } else {
-        content = content
-            .push(delete_button)
-            .push(text("Unlock your vault to delete the stored authenticator.").size(12));
-    }
+    content = content
+        .push(
+            button("Reset authenticator vault")
+                .style(button::danger)
+                .width(Length::Fill)
+                .padding(10)
+                .on_press_maybe(
+                    (app.vault_present && !app.busy && app.launch_pending_until.is_none())
+                        .then_some(Message::Navigate(Page::ConfirmDelete)),
+                ),
+        )
+        .push(text("Forgot your PIN or passphrase? Reset removes the local vault.").size(12));
 
     content.into()
 }
@@ -108,20 +108,27 @@ pub(super) fn about(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-pub(super) fn confirm_delete() -> Element<'static, Message> {
+pub(super) fn confirm_delete(app: &App) -> Element<'_, Message> {
     column![
-        text("Delete authenticator?").size(24),
-        text("This will remove your locally stored authenticator secret."),
-        text(
-            "Make sure you have a working backup authenticator \
-             before continuing."
-        ),
-        text("This action cannot be undone within this application."),
-        button("Permanently delete")
+        text("Reset authenticator vault?").size(24),
+        text("This permanently removes your locally stored authenticator secret, even when locked."),
+        text("Make sure your backup authenticator works before continuing."),
+        text("This does not reset your TPM or remove MFA from your Square Enix account."),
+        text("Type RESET to confirm."),
+        text_input("RESET", &app.reset_confirmation)
+            .padding(10)
+            .on_input(Message::ResetConfirmationChanged),
+        button("Permanently reset vault")
             .style(button::danger)
             .width(Length::Fill)
             .padding(12)
-            .on_press(Message::DeleteVault),
+            .on_press_maybe(
+                (app.reset_confirmation == "RESET"
+                    && app.vault_present
+                    && !app.busy
+                    && app.launch_pending_until.is_none())
+                    .then_some(Message::DeleteVault),
+            ),
         button("Cancel")
             .style(button::secondary)
             .width(Length::Fill)

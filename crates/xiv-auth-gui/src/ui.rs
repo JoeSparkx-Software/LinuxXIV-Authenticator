@@ -32,7 +32,7 @@ pub(super) fn view(app: &App) -> Element<'_, Message> {
         let page = match app.page {
             Page::Settings => pages::settings(app),
             Page::About => pages::about(app),
-            Page::ConfirmDelete => pages::confirm_delete(),
+            Page::ConfirmDelete => pages::confirm_delete(app),
             Page::Authenticator => unreachable!(),
         };
 
@@ -198,6 +198,16 @@ pub(super) fn view(app: &App) -> Element<'_, Message> {
             );
     } else {
         content = content.push(button("Refresh").on_press(Message::Refresh));
+    }
+
+    if app.vault_present && app.unlocked.is_none() && !app.busy {
+        content = content.push(
+            button("Forgot PIN or passphrase? Reset vault")
+                .style(button::secondary)
+                .width(Length::Fill)
+                .padding(10)
+                .on_press(Message::Navigate(Page::ConfirmDelete)),
+        );
     }
 
     let footer = row![

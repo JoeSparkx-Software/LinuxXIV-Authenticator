@@ -59,7 +59,7 @@ These follow XDG data/config overrides. The vault directory is created with mode
 
 An unlocked GUI keeps the secret available in memory to generate codes until the user locks the vault or the configured automatic-lock interval elapses. The CLI unlocks for an individual request. Sensitive buffers are zeroized where supported, but OS memory, input widgets, temporary copies, swap, crash dumps and clipboard history are not guaranteed to be scrubbed. Copying an OTP exposes it to the system clipboard.
 
-Deletion requires an unlocked vault in the GUI and confirmation. It removes the local file; it does not guarantee secure physical erasure, remove copies from backups, erase the TPM or deregister MFA with Square Enix.
+Reset is deliberately available while locked, including when the vault cannot be decoded. The GUI requires the typed confirmation `RESET` before deleting the local file, and refuses reset while an operation is in progress. This does not decrypt or reveal the old secret; it does not guarantee secure physical erasure, remove copies from backups, erase the TPM or deregister MFA with Square Enix.
 
 ## Import and backup
 

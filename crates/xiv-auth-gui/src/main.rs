@@ -58,6 +58,8 @@ struct App {
     setup_protection: SetupProtection,
     status: String,
     has_vault: bool,
+    vault_present: bool,
+    reset_confirmation: String,
     vault_uses_pin: bool,
     can_create: bool,
     setup_secret: Zeroizing<String>,
@@ -85,6 +87,7 @@ enum Message {
     ThemeChanged(ThemeChoice),
     AutoLockChanged(AutoLock),
     DeleteVault,
+    ResetConfirmationChanged(String),
     Refresh,
     ImportQr,
     ImportFinished(Result<Option<Vec<Arc<ImportedAccount>>>, String>),
@@ -115,6 +118,7 @@ impl fmt::Debug for Message {
             Self::ThemeChanged(_) => "ThemeChanged",
             Self::AutoLockChanged(_) => "AutoLockChanged",
             Self::DeleteVault => "DeleteVault",
+            Self::ResetConfirmationChanged(_) => "ResetConfirmationChanged",
             Self::OpenWebsite => "OpenWebsite",
             Self::OpenRepository => "OpenRepository",
             Self::OpenKofi => "OpenKofi",
@@ -165,6 +169,8 @@ impl App {
             setup_protection: SetupProtection::Password,
             status: String::new(),
             has_vault: false,
+            vault_present: false,
+            reset_confirmation: String::new(),
             vault_uses_pin: false,
             can_create: false,
             setup_secret: Zeroizing::new(String::new()),
@@ -187,6 +193,7 @@ impl App {
 
     fn reload(&mut self) {
         self.has_vault = false;
+        self.vault_present = false;
         self.vault_uses_pin = false;
         self.can_create = false;
 
@@ -208,7 +215,7 @@ impl App {
                 self.status = error.to_string();
                 return;
             }
-            Ok(true) => {}
+            Ok(true) => self.vault_present = true,
         }
 
         match AuthenticatorVault::load(&path) {
@@ -230,6 +237,7 @@ impl App {
 
     fn lock(&mut self) {
         self.page = Page::Authenticator;
+        self.reset_confirmation.clear();
         self.launch_pending_until = None;
         self.unlocked = None;
         self.unlocked_at = None;
@@ -269,6 +277,7 @@ impl App {
         match message {
             Message::Navigate(page) => {
                 if !self.busy && self.launch_pending_until.is_none() {
+                    self.reset_confirmation.clear();
                     self.page = page;
                 }
             }
@@ -293,19 +302,19 @@ impl App {
                 }
             }
 
+            Message::ResetConfirmationChanged(value) => {
+                if self.page == Page::ConfirmDelete && !self.busy {
+                    self.reset_confirmation = value;
+                }
+            }
+
             Message::DeleteVault => {
                 if self.page != Page::ConfirmDelete
-                    || self.unlocked.is_none()
+                    || !self.vault_present
+                    || self.reset_confirmation != "RESET"
                     || self.busy
                     || self.launch_pending_until.is_some()
                 {
-                    return Task::none();
-                }
-
-                if self.unlocked_at.is_some_and(|started| {
-                    started.elapsed() >= self.preferences.auto_lock.duration()
-                }) {
-                    self.lock();
                     return Task::none();
                 }
 
@@ -318,7 +327,7 @@ impl App {
                         self.setup_secret = Zeroizing::new(String::new());
                         self.confirmation = Zeroizing::new(String::new());
                         self.imported_accounts.clear();
-                        self.status = "Authenticator deleted.".into();
+                        self.status = "Vault reset. Import your authenticator again.".into();
                     }
                     Err(error) => {
                         self.status = error.into();

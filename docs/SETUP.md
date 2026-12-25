@@ -82,9 +82,9 @@ A successful send means the local launcher acknowledged the request, not that Sq
 
 The Settings page provides dark/light themes and automatic locking after 1, 5, 15 or 30 minutes from unlock.
 
-To remove the stored secret, first unlock the vault. In **Settings**, choose **Delete authenticator** and confirm. The button is disabled while locked. This removes the local vault, not the authenticator registered with Square Enix, and cannot be undone within this application.
+To remove the stored secret, choose **Reset authenticator vault** in Settings (or **Forgot PIN or passphrase? Reset vault** on the locked screen). Verify your backup authenticator works, type `RESET`, and confirm. Reset is available even if the vault is locked or unreadable. It removes only the local vault, not the authenticator registered with Square Enix or the TPM configuration, and cannot be undone within this application.
 
-Keep a verified backup before deleting or changing protection methods. There is currently no in-place change of vault protection method or forgotten-credential recovery.
+Keep a verified backup before deleting or changing protection methods. There is currently no in-place change of vault protection method or recovery of the original secret from a forgotten credential. Reset allows you to import your backup authenticator and create a new vault.
 
 ## TPM troubleshooting
 
