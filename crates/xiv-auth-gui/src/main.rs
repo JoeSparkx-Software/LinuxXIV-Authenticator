@@ -627,7 +627,9 @@ impl App {
                     return Task::none();
                 }
 
-                if self.vault_uses_tpm && let Some(problem) = self.tpm_problem {
+                if self.vault_uses_tpm
+                    && let Some(problem) = self.tpm_problem
+                {
                     self.status = problem.into();
                     return Task::none();
                 }

@@ -176,13 +176,11 @@ pub(super) fn view(app: &App) -> Element<'_, Message> {
             .push(text("Keep your phone authenticator as a backup.").size(12));
 
         if let Some(problem) = app.tpm_problem {
-            content = content
-                .push(text(problem).size(12))
-                .push(
-                    button("Recheck TPM")
-                        .style(button::secondary)
-                        .on_press(Message::Refresh),
-                );
+            content = content.push(text(problem).size(12)).push(
+                button("Recheck TPM")
+                    .style(button::secondary)
+                    .on_press(Message::Refresh),
+            );
         }
     } else if app.has_vault
         && app.vault_uses_tpm

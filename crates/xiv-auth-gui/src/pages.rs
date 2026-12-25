@@ -111,7 +111,9 @@ pub(super) fn about(app: &App) -> Element<'_, Message> {
 pub(super) fn confirm_delete(app: &App) -> Element<'_, Message> {
     column![
         text("Reset authenticator vault?").size(24),
-        text("This permanently removes your locally stored authenticator secret, even when locked."),
+        text(
+            "This permanently removes your locally stored authenticator secret, even when locked."
+        ),
         text("Make sure your backup authenticator works before continuing."),
         text("This does not reset your TPM or remove MFA from your Square Enix account."),
         text("Type RESET to confirm."),
@@ -127,7 +129,7 @@ pub(super) fn confirm_delete(app: &App) -> Element<'_, Message> {
                     && app.vault_present
                     && !app.busy
                     && app.launch_pending_until.is_none())
-                    .then_some(Message::DeleteVault),
+                .then_some(Message::DeleteVault),
             ),
         button("Cancel")
             .style(button::secondary)
