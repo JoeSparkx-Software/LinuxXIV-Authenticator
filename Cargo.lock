@@ -5040,7 +5040,7 @@ checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
 
 [[package]]
 name = "xiv-auth-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rpassword",
  "xiv-auth-core",
@@ -5049,7 +5049,7 @@ dependencies = [
 
 [[package]]
 name = "xiv-auth-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -5072,7 +5072,7 @@ dependencies = [
 
 [[package]]
 name = "xiv-auth-gui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "iced",

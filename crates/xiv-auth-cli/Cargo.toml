@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 rpassword = "7"
-xiv-auth-core = { version = "0.1.0", path = "../xiv-auth-core" }
+xiv-auth-core = { version = "0.1.1", path = "../xiv-auth-core" }
 zeroize = "1"
 
 [[bin]]

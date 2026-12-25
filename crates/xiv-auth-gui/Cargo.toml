@@ -17,7 +17,7 @@ serde_json = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["rt"] }
 ureq = { version = "3", features = ["json"] }
-xiv-auth-core = { version = "0.1.0", path = "../xiv-auth-core" }
+xiv-auth-core = { version = "0.1.1", path = "../xiv-auth-core" }
 zeroize = "1"
 
 [features]
